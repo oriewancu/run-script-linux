@@ -290,6 +290,43 @@ def launch_in_new_terminal(path: Path) -> None:
         raise RuntimeError(f"Could not open {terminal}: {error}") from error
 
 
+def open_script_folder(path: Path) -> None:
+    file_manager = shutil.which("xdg-open")
+    if not file_manager:
+        raise RuntimeError("Could not find xdg-open to open the script folder.")
+    try:
+        subprocess.Popen([file_manager, str(path.resolve().parent)])
+    except OSError as error:
+        raise RuntimeError(f"Could not open the folder for {path}: {error}") from error
+
+
+def _shortcut_to_gsettings(shortcut: str) -> str:
+    parts = [part.strip() for part in shortcut.split("+") if part.strip()]
+    if not parts:
+        raise ValueError("A shortcut must include a key.")
+
+    modifiers = {
+        "super": "<Super>",
+        "ctrl": "<Control>",
+        "control": "<Control>",
+        "alt": "<Alt>",
+        "shift": "<Shift>",
+    }
+    key_parts = parts[:-1]
+    key = parts[-1]
+    if any(part.casefold() not in modifiers for part in key_parts):
+        raise ValueError(f"Unsupported shortcut: {shortcut}")
+    if key.casefold() in modifiers:
+        raise ValueError("A shortcut must include a key after its modifiers.")
+    if key.casefold() == "space":
+        key = "space"
+    elif len(key) == 1:
+        key = key.lower()
+    elif not re.fullmatch(r"F(?:[1-9]|1[0-2])|[A-Za-z][A-Za-z0-9]*", key):
+        raise ValueError(f"Unsupported shortcut key: {key}")
+    return "".join(modifiers[part.casefold()] for part in key_parts) + key
+
+
 def _gsettings_set(schema: str, path: str | None, key: str, value: str) -> None:
     schema_path = f"{schema}:{path}" if path else schema
     command = ["gsettings", "set", schema_path]
@@ -345,10 +382,7 @@ def apply_gnome_shortcuts(shortcuts: list[str]) -> None:
                 )
             ),
         )
-        binding = shortcut.replace("Super+", "<Super>").replace("Ctrl+", "<Control>")
-        binding = binding.replace("Alt+", "<Alt>").replace("Shift+", "<Shift>")
-        if binding.endswith("Space"):
-            binding = binding[:-5] + "space"
+        binding = _shortcut_to_gsettings(shortcut)
         _gsettings_set(GNOME_CUSTOM_SCHEMA, key_path, "binding", binding)
 
     serialized_paths = "[" + ", ".join(json.dumps(path) for path in paths) + "]"
@@ -404,6 +438,47 @@ def _prompt(stdscr: Any, label: str, default: str = "") -> str | None:
 def _message(stdscr: Any, text: str) -> None:
     _draw(stdscr, APP_NAME, [text], "Press any key to continue")
     stdscr.getch()
+
+
+def _capture_shortcut(stdscr: Any) -> str | None:
+    _draw(
+        stdscr,
+        "Assign shortcut",
+        [
+            "Press the shortcut keys now.",
+            "Use Ctrl or Alt with a key; Escape cancels.",
+            "Super keys are handled by the desktop and cannot be captured here.",
+        ],
+    )
+    key = stdscr.getch()
+    modifier = ""
+    if key == 27:
+        stdscr.timeout(150)
+        try:
+            following = stdscr.getch()
+        finally:
+            stdscr.timeout(-1)
+        if following == -1:
+            return None
+        key = following
+        modifier = "Alt+"
+
+    if 1 <= key <= 26:
+        return f"{modifier}Ctrl+{chr(key + 96)}"
+    if key == ord(" "):
+        return f"{modifier}Space"
+    if key in (curses.KEY_BACKSPACE, 127, 8):
+        return f"{modifier}BackSpace"
+    for number in range(1, 13):
+        if key == curses.KEY_F0 + number:
+            return f"{modifier}F{number}"
+    if 32 <= key <= 126:
+        char = chr(key)
+        if char.isalpha() and char.isupper():
+            return f"{modifier}Shift+{char.lower()}"
+        return f"{modifier}{char}"
+    _message(stdscr, "That key is not supported for a global shortcut.")
+    return None
 
 
 def _setup_wizard(stdscr: Any, config: dict[str, Any]) -> None:
@@ -464,7 +539,7 @@ def _show_settings(stdscr: Any, config: dict[str, Any]) -> None:
             f"Shortcuts: {shortcuts}",
             "",
             "1 Add folder   2 Remove folder   3 Max results",
-            "4 Sort order   5 Shortcuts       Q Back",
+            "4 Sort order   5 Assign shortcut Q Back",
         ]
         _draw(stdscr, "Settings", lines)
         key = stdscr.getch()
@@ -508,11 +583,18 @@ def _show_settings(stdscr: Any, config: dict[str, Any]) -> None:
                     ord("3"): "none",
                 }.get(choice, config["sort_mode"])
             elif key == ord("5"):
-                existing = ",".join(config["shortcuts"])
-                answer = _prompt(stdscr, "Shortcuts (comma-separated)", existing)
-                if answer is not None:
-                    config["shortcuts"] = [part.strip() for part in answer.split(",")]
-                    apply_gnome_shortcuts(config["shortcuts"])
+                slot_count = max(1, len(config["shortcuts"]))
+                answer = _prompt(stdscr, f"Shortcut slot (1-{slot_count})", "1")
+                if answer and answer.isdigit():
+                    index = int(answer) - 1
+                    if not 0 <= index < slot_count:
+                        raise ValueError("Shortcut slot is out of range.")
+                    shortcut = _capture_shortcut(stdscr)
+                    if shortcut:
+                        while len(config["shortcuts"]) <= index:
+                            config["shortcuts"].append("")
+                        config["shortcuts"][index] = shortcut
+                        apply_gnome_shortcuts(config["shortcuts"])
             else:
                 continue
             save_config(config)
@@ -525,10 +607,28 @@ def _selected_action(stdscr: Any, path: Path) -> None:
         "1 Execute in a new terminal",
         "2 Add .sh script to startup",
         "3 Install as a .bashrc alias",
+        "4 Information / open script folder",
     ]
     while True:
-        _draw(stdscr, f"Actions: {path.name}", [*actions, "Q Back"])
+        _draw(
+            stdscr,
+            f"Actions: {path.name}",
+            [*actions, "Q Back"],
+            "Click an action or press its number",
+        )
         key = stdscr.getch()
+        if key == curses.KEY_MOUSE:
+            try:
+                _, _, mouse_y, _, mouse_state = curses.getmouse()
+            except curses.error:
+                continue
+            if mouse_state & (curses.BUTTON1_CLICKED | curses.BUTTON1_PRESSED):
+                if 2 <= mouse_y < 2 + len(actions):
+                    key = ord(str(mouse_y - 1))
+                else:
+                    continue
+            else:
+                continue
         try:
             if key in (ord("q"), ord("Q"), 27):
                 return
@@ -544,6 +644,48 @@ def _selected_action(stdscr: Any, path: Path) -> None:
                     continue
                 bashrc = install_alias(path, alias_name)
                 _message(stdscr, f"Added alias to {bashrc}. Run: source ~/.bashrc")
+            elif key == ord("4"):
+                while True:
+                    script_type = (
+                        "Bash" if path.suffix.lower() == ".sh" else "Python"
+                    )
+                    _draw(
+                        stdscr,
+                        "Script information",
+                        [
+                            f"Name: {path.name}",
+                            f"Type: {script_type}",
+                            f"Location: {path.resolve()}",
+                            "",
+                            "1 Open containing folder",
+                            "Q Back",
+                        ],
+                        "Click Location / Open folder or press 1",
+                    )
+                    info_key = stdscr.getch()
+                    if info_key == curses.KEY_MOUSE:
+                        try:
+                            _, _, mouse_y, _, mouse_state = curses.getmouse()
+                        except curses.error:
+                            continue
+                        if mouse_state & (
+                            curses.BUTTON1_CLICKED | curses.BUTTON1_PRESSED
+                        ):
+                            if mouse_y in (4, 6):
+                                info_key = ord("1")
+                            else:
+                                continue
+                        else:
+                            continue
+                    if info_key in (ord("q"), ord("Q"), 27):
+                        break
+                    if info_key == ord("1"):
+                        try:
+                            open_script_folder(path)
+                            _message(stdscr, "Opened the script folder.")
+                        except (OSError, RuntimeError) as error:
+                            _message(stdscr, str(error))
+                continue
         except (OSError, RuntimeError, ValueError) as error:
             _message(stdscr, str(error))
 
@@ -558,11 +700,35 @@ def _record_execution(config: dict[str, Any], path: Path) -> None:
     save_config(config)
 
 
+def _run_selected_script(stdscr: Any, config: dict[str, Any], path: Path) -> None:
+    curses.def_prog_mode()
+    curses.endwin()
+    try:
+        exit_code = execute_script(path)
+        _record_execution(config, path)
+        input(f"\nScript exited with status {exit_code}. Press Enter to return...")
+    except (OSError, RuntimeError) as error:
+        input(f"\n{error}\nPress Enter to return...")
+    curses.reset_prog_mode()
+    curses.curs_set(0)
+
+
 def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
     curses.curs_set(0)
     curses.noecho()
+    try:
+        curses.start_color()
+        curses.use_default_colors()
+        curses.init_pair(1, curses.COLOR_CYAN, -1)
+        curses.init_pair(2, curses.COLOR_BLACK, curses.COLOR_CYAN)
+        curses.init_pair(3, curses.COLOR_YELLOW, -1)
+        color_enabled = True
+    except curses.error:
+        color_enabled = False
+    curses.mousemask(curses.ALL_MOUSE_EVENTS)
     query = ""
     selected = 0
+    last_clicked: tuple[int, float] | None = None
     while True:
         scripts = scan_scripts(config["script_directories"])
         matches = search_scripts(scripts, query, config)
@@ -576,37 +742,44 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
         stdscr.addnstr(
             0,
             0,
-            "Run Script Linux  (type to search; A actions, S settings, Q quit)",
+            " RUN SCRIPT LINUX  /  SCRIPT MANAGER",
             max(0, width - 1),
-            curses.A_BOLD,
+            curses.A_BOLD | (curses.color_pair(1) if color_enabled else 0),
         )
-        stdscr.addnstr(2, 0, f"Search: {query}", max(0, width - 1))
-        list_height = max(0, height - 6)
+        stdscr.addnstr(1, 0, "-" * max(0, width - 1), max(0, width - 1), curses.A_DIM)
+        stdscr.addnstr(
+            3,
+            0,
+            f" Search  > {query}",
+            max(0, width - 1),
+            curses.color_pair(3) if color_enabled else curses.A_BOLD,
+        )
+        stdscr.addnstr(4, 0, "-" * max(0, width - 1), max(0, width - 1), curses.A_DIM)
+        list_top = 5
+        list_height = max(0, height - list_top - 2)
         first_visible = max(0, selected - list_height + 1)
         visible_matches = matches[first_visible : first_visible + list_height]
         for index, path in enumerate(visible_matches):
-            history = config["history"].get(str(path), {})
-            count = int(history.get("count", 0))
-            label = f"{path.name}  [{path.parent}]  x{count}"
-            attr = (
-                curses.A_REVERSE
-                if first_visible + index == selected
-                else curses.A_NORMAL
-            )
-            stdscr.addnstr(index + 4, 0, label, max(0, width - 1), attr)
+            script_type = "Bash" if path.suffix.lower() == ".sh" else "Python"
+            label = f"  {path.name}    {script_type}"
+            is_selected = first_visible + index == selected
+            attr = curses.A_BOLD if is_selected else curses.A_NORMAL
+            if is_selected:
+                attr |= curses.color_pair(2) if color_enabled else curses.A_REVERSE
+            stdscr.addnstr(list_top + index, 0, label, max(0, width - 1), attr)
         if not matches:
-            stdscr.addnstr(4, 0, "No scripts found.", max(0, width - 1))
+            stdscr.addnstr(list_top, 0, "  No scripts found.", max(0, width - 1))
         stdscr.addnstr(
             height - 1,
             0,
-            "↑/↓ select  Enter run  A actions  S settings  Esc clear search  Q quit",
+            "Wheel/Up/Down scroll  Enter run  A/F2 actions  S/F3 settings  Double-click run  Right-click menu  Q quit",
             max(0, width - 1),
             curses.A_DIM,
         )
         stdscr.refresh()
 
         key = stdscr.getch()
-        if key == ord("Q"):
+        if key in (ord("Q"), curses.KEY_F0 + 10):
             return
         if key in (curses.KEY_UP,):
             selected = max(0, selected - 1)
@@ -614,21 +787,11 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
             selected = min(max(0, len(matches) - 1), selected + 1)
         elif key in (curses.KEY_ENTER, 10, 13):
             if matches:
-                path = matches[selected]
-                curses.def_prog_mode()
-                curses.endwin()
-                try:
-                    exit_code = execute_script(path)
-                    _record_execution(config, path)
-                    input(f"\nScript exited with status {exit_code}. Press Enter to return...")
-                except (OSError, RuntimeError) as error:
-                    input(f"\n{error}\nPress Enter to return...")
-                curses.reset_prog_mode()
-                curses.curs_set(0)
-        elif key == ord("A"):
+                _run_selected_script(stdscr, config, matches[selected])
+        elif key in (ord("A"), curses.KEY_F0 + 2):
             if matches:
                 _selected_action(stdscr, matches[selected])
-        elif key == ord("S"):
+        elif key in (ord("S"), curses.KEY_F0 + 3):
             _show_settings(stdscr, config)
             query = ""
             selected = 0
@@ -638,6 +801,40 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
         elif key in (curses.KEY_BACKSPACE, 127, 8):
             query = query[:-1]
             selected = 0
+        elif key == curses.KEY_MOUSE:
+            try:
+                _, _, mouse_y, _, mouse_state = curses.getmouse()
+            except curses.error:
+                continue
+            if mouse_state & getattr(curses, "BUTTON4_PRESSED", 0):
+                selected = max(0, selected - 3)
+                continue
+            if mouse_state & getattr(curses, "BUTTON5_PRESSED", 0):
+                selected = min(max(0, len(matches) - 1), selected + 3)
+                continue
+            if list_top <= mouse_y < list_top + list_height:
+                clicked = first_visible + mouse_y - list_top
+                if clicked >= len(matches):
+                    continue
+                selected = clicked
+                if mouse_state & (
+                    getattr(curses, "BUTTON3_CLICKED", 0)
+                    | getattr(curses, "BUTTON3_PRESSED", 0)
+                ):
+                    _selected_action(stdscr, matches[selected])
+                    last_clicked = None
+                elif mouse_state & getattr(curses, "BUTTON1_DOUBLE_CLICKED", 0):
+                    _run_selected_script(stdscr, config, matches[selected])
+                    last_clicked = None
+                elif mouse_state & getattr(curses, "BUTTON1_PRESSED", 0):
+                    now = time.monotonic()
+                    if last_clicked and last_clicked[0] == clicked and now - last_clicked[1] < 0.45:
+                        _run_selected_script(stdscr, config, matches[selected])
+                        last_clicked = None
+                    else:
+                        last_clicked = (clicked, now)
+                elif mouse_state & getattr(curses, "BUTTON1_CLICKED", 0):
+                    last_clicked = None
         elif 32 <= key <= 0x10FFFF:
             query += chr(key)
             selected = 0

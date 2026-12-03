@@ -78,6 +78,43 @@ class ScriptUtilitiesTests(unittest.TestCase):
             [sys.executable, "/tmp/job.py"],
         )
 
+    def test_shortcut_is_converted_to_gsettings_format(self):
+        self.assertEqual(app._shortcut_to_gsettings("Super+Space"), "<Super>space")
+        self.assertEqual(
+            app._shortcut_to_gsettings("Ctrl+Alt+R"), "<Control><Alt>r"
+        )
+        with self.assertRaises(ValueError):
+            app._shortcut_to_gsettings("Ctrl+")
+
+    def test_function_key_is_captured_without_key_f_helper(self):
+        stdscr = type("Screen", (), {"getch": lambda self: app.curses.KEY_F0 + 2})()
+        with patch.object(app, "_draw"):
+            self.assertEqual(app._capture_shortcut(stdscr), "F2")
+
+    def test_gnome_shortcut_registration_uses_canonical_binding(self):
+        get_result = app.subprocess.CompletedProcess([], 0, stdout="[]", stderr="")
+        set_result = app.subprocess.CompletedProcess([], 0, stdout="", stderr="")
+        with patch.dict(os.environ, {"XDG_CURRENT_DESKTOP": "GNOME"}):
+            with patch.object(app.shutil, "which", return_value="/usr/bin/gsettings"):
+                with patch.object(
+                    app.subprocess, "run", side_effect=[get_result, set_result]
+                ):
+                    with patch.object(app, "_gsettings_set") as set_gsettings:
+                        with patch.object(app, "_terminal_command", return_value=["terminal"]):
+                            app.apply_gnome_shortcuts(["Ctrl+Alt+R"])
+
+        binding_call = next(
+            call for call in set_gsettings.call_args_list if call.args[2] == "binding"
+        )
+        self.assertEqual(binding_call.args[3], "<Control><Alt>r")
+
+    def test_open_script_folder_uses_default_file_manager(self):
+        with patch.object(app.shutil, "which", return_value="/usr/bin/xdg-open"):
+            with patch.object(app.subprocess, "Popen") as popen:
+                app.open_script_folder(Path("/tmp/scripts/job.sh"))
+
+        popen.assert_called_once_with(["/usr/bin/xdg-open", "/tmp/scripts"])
+
     def test_alias_validation_rejects_shell_metacharacters(self):
         with self.assertRaises(ValueError):
             app.install_alias(Path("/tmp/job.sh"), "bad;name")
