@@ -53,6 +53,34 @@ class ScriptSearchTests(unittest.TestCase):
 
 
 class ScriptUtilitiesTests(unittest.TestCase):
+    def test_setup_wizard_uses_default_shortcut_without_prompting(self):
+        with tempfile.TemporaryDirectory() as temporary_directory:
+            class Screen:
+                def getch(self):
+                    return ord(" ")
+
+            screen = Screen()
+            config = app.copy.deepcopy(app.DEFAULT_CONFIG)
+            with patch.object(app, "_draw") as draw:
+                with patch.object(
+                    app, "_prompt", return_value=temporary_directory
+                ) as prompt:
+                    with patch.object(app, "save_config") as save_config:
+                        with patch.object(app, "apply_gnome_shortcuts") as apply_shortcuts:
+                            app._setup_wizard(screen, config)
+
+            prompt.assert_called_once_with(screen, "Script folders")
+            save_config.assert_called_once_with(config)
+            apply_shortcuts.assert_called_once_with(["Super+Space", ""])
+            self.assertEqual(config["shortcuts"], ["Super+Space", ""])
+            self.assertTrue(
+                any(
+                    call.args[1] == "Setup complete"
+                    and any("Super+Space" in line for line in call.args[2])
+                    for call in draw.call_args_list
+                )
+            )
+
     def test_scan_supports_multiple_roots_and_skips_hidden_folders(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
             root = Path(temporary_directory)
@@ -86,27 +114,62 @@ class ScriptUtilitiesTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             app._shortcut_to_gsettings("Ctrl+")
 
-    def test_function_key_is_captured_without_key_f_helper(self):
-        stdscr = type("Screen", (), {"getch": lambda self: app.curses.KEY_F0 + 2})()
-        with patch.object(app, "_draw"):
-            self.assertEqual(app._capture_shortcut(stdscr), "F2")
+    def test_assign_shortcut_shows_desktop_guidance(self):
+        class Screen:
+            def __init__(self):
+                self.keys = iter((ord("5"), ord(" "), ord("q")))
+
+            def getch(self):
+                return next(self.keys)
+
+        config = {
+            "script_directories": [],
+            "max_results": 10,
+            "sort_mode": "mostly_executed",
+            "shortcuts": ["Super+Space"],
+        }
+        with patch.object(app, "_draw") as draw:
+            app._show_settings(Screen(), config)
+
+        settings_call = next(
+            call for call in draw.call_args_list if call.args[1] == "Settings"
+        )
+        self.assertFalse(
+            any("shortcut preferences" in line.lower() for line in settings_call.args[2])
+        )
+        help_call = next(
+            call for call in draw.call_args_list if call.args[1] == "Assign shortcut"
+        )
+        self.assertTrue(
+            any("gtk-launch run-script-linux" in line for line in help_call.args[2])
+        )
+        self.assertTrue(any("Other desktops:" in line for line in help_call.args[2]))
 
     def test_gnome_shortcut_registration_uses_canonical_binding(self):
         get_result = app.subprocess.CompletedProcess([], 0, stdout="[]", stderr="")
         set_result = app.subprocess.CompletedProcess([], 0, stdout="", stderr="")
         with patch.dict(os.environ, {"XDG_CURRENT_DESKTOP": "GNOME"}):
-            with patch.object(app.shutil, "which", return_value="/usr/bin/gsettings"):
+            with patch.object(
+                app.shutil,
+                "which",
+                side_effect=lambda command: f"/usr/bin/{command}"
+                if command in {"gsettings", "gtk-launch"}
+                else None,
+            ):
                 with patch.object(
                     app.subprocess, "run", side_effect=[get_result, set_result]
                 ):
                     with patch.object(app, "_gsettings_set") as set_gsettings:
-                        with patch.object(app, "_terminal_command", return_value=["terminal"]):
-                            app.apply_gnome_shortcuts(["Ctrl+Alt+R"])
+                        app.apply_gnome_shortcuts(["Ctrl+Alt+R"])
 
         binding_call = next(
             call for call in set_gsettings.call_args_list if call.args[2] == "binding"
         )
         self.assertEqual(binding_call.args[3], "<Control><Alt>r")
+        command_call = next(
+            call for call in set_gsettings.call_args_list if call.args[2] == "command"
+        )
+        self.assertEqual(command_call.args[3], "gtk-launch run-script-linux")
 
     def test_open_script_folder_uses_default_file_manager(self):
         with patch.object(app.shutil, "which", return_value="/usr/bin/xdg-open"):

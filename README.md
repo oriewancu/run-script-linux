@@ -15,8 +15,9 @@ From a terminal, run:
 The installer checks for Python 3, its `curses` module, and a terminal
 emulator, then offers to install missing OS packages using the detected package
 manager. It installs a desktop-menu entry and a `~/.local/bin/run-script-linux`
-command, then opens the first-run wizard. The desktop entry launches the TUI
-in the desktop's default terminal.
+command, then opens the first-run wizard. After you add script folders, the
+wizard shows how to open the app with the default shortcut. The desktop entry
+launches the TUI in the desktop's default terminal.
 
 The wizard accepts multiple comma-separated script folders. It recursively
 scans for `.sh` and `.py` files and ignores hidden subfolders. Settings and
@@ -30,9 +31,8 @@ execution history are stored in `~/.config/run-script-linux/config.json`.
 - Press `A` or `F2`, or right-click a script, to open its actions. The
   Information action shows its location and opens its folder in the default
   file manager.
-- Press `S` or `F3` to change folders, the result limit, sort order, or
-  shortcuts. Choose a shortcut slot and press the desired key combination to
-  assign it.
+- Press `S` or `F3` to change folders or the result limit and sort order, or to
+  view shortcut setup guidance.
 - Press Escape to clear a search and `Q` to quit.
 
 Scripts are executed with `bash` or the current Python interpreter. The default
@@ -40,23 +40,26 @@ result limit is 10; the default sort is most frequently executed.
 
 ## Keyboard shortcuts
 
-On GNOME, configured shortcuts are registered as user custom keybindings.
-Other desktop environments store the shortcut choices in app settings but may
-require adding the installed launcher manually in their keyboard-shortcuts
-settings. Assignment can capture Ctrl/Alt and single-key combinations. The
-desktop intercepts Super keys, so they cannot be captured in the terminal; use
-the initial setup's text field or enter a Super shortcut manually in GNOME
-Keyboard settings. `Super+Space` may already be assigned by the desktop (for
-example, to switch input sources); if so, choose another shortcut.
+On GNOME, `Super+Space` is registered as a user custom keybinding and launches
+the installed desktop entry with `gtk-launch run-script-linux`. If needed, you
+can change it in Settings > Keyboard > View and Customize Shortcuts > Custom
+Shortcuts (the entry is named "Run Script Linux 1"). On other desktop
+environments, open Keyboard Shortcuts settings and add a custom shortcut using
+the installed launcher command, `~/.local/bin/run-script-linux`. Some key
+combinations may already be reserved by the desktop.
 
 ## Uninstall
 
 Remove the desktop entry, command, and installed app directory:
 
 ```sh
-rm -f ~/.local/share/applications/run-script-linux.desktop \
-  ~/.local/bin/run-script-linux
-rm -rf ~/.local/share/run-script-linux
+./uninstall.sh
 ```
 
-Configuration, startup entries, and any aliases are left untouched.
+The app's GNOME keyboard shortcuts are removed as part of uninstall. Other
+configuration, startup entries, and aliases are left untouched. To remove
+those app-managed files too:
+
+```sh
+./uninstall.sh --purge
+```

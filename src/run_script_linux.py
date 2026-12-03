@@ -339,8 +339,11 @@ def _gsettings_set(schema: str, path: str | None, key: str, value: str) -> None:
 def apply_gnome_shortcuts(shortcuts: list[str]) -> None:
     if os.environ.get("XDG_CURRENT_DESKTOP", "").casefold().find("gnome") < 0:
         return
+    active_shortcuts = [shortcut.strip() for shortcut in shortcuts if shortcut.strip()]
     if not shutil.which("gsettings"):
         raise RuntimeError("GNOME was detected, but gsettings is not installed.")
+    if active_shortcuts and not shutil.which("gtk-launch"):
+        raise RuntimeError("GNOME was detected, but gtk-launch is not installed.")
 
     try:
         result = subprocess.run(
@@ -362,7 +365,6 @@ def apply_gnome_shortcuts(shortcuts: list[str]) -> None:
 
     owned_paths = [path for path in paths if "/run-script-linux/" in path]
     paths = [path for path in paths if path not in owned_paths]
-    active_shortcuts = [shortcut.strip() for shortcut in shortcuts if shortcut.strip()]
     for index, shortcut in enumerate(active_shortcuts):
         key_path = (
             f"/org/gnome/settings-daemon/plugins/media-keys/"
@@ -376,11 +378,7 @@ def apply_gnome_shortcuts(shortcuts: list[str]) -> None:
             GNOME_CUSTOM_SCHEMA,
             key_path,
             "command",
-            shlex.join(
-                _terminal_command(
-                    [sys.executable, str(Path(__file__).resolve())]
-                )
-            ),
+            shlex.join(["gtk-launch", APP_NAME]),
         )
         binding = _shortcut_to_gsettings(shortcut)
         _gsettings_set(GNOME_CUSTOM_SCHEMA, key_path, "binding", binding)
@@ -440,45 +438,22 @@ def _message(stdscr: Any, text: str) -> None:
     stdscr.getch()
 
 
-def _capture_shortcut(stdscr: Any) -> str | None:
+def _show_shortcut_help(stdscr: Any) -> None:
     _draw(
         stdscr,
         "Assign shortcut",
         [
-            "Press the shortcut keys now.",
-            "Use Ctrl or Alt with a key; Escape cancels.",
-            "Super keys are handled by the desktop and cannot be captured here.",
+            "GNOME: Settings > Keyboard > View and Customize Shortcuts.",
+            "Open Custom Shortcuts; edit Run Script Linux 1 or add a shortcut.",
+            "Command: gtk-launch run-script-linux",
+            "Other desktops: open Keyboard Shortcuts settings and add a",
+            "custom shortcut. Select Run Script Linux if offered, or use:",
+            "~/.local/bin/run-script-linux",
+            "Choose a key combination that is not reserved by the desktop.",
         ],
+        "Press any key to return",
     )
-    key = stdscr.getch()
-    modifier = ""
-    if key == 27:
-        stdscr.timeout(150)
-        try:
-            following = stdscr.getch()
-        finally:
-            stdscr.timeout(-1)
-        if following == -1:
-            return None
-        key = following
-        modifier = "Alt+"
-
-    if 1 <= key <= 26:
-        return f"{modifier}Ctrl+{chr(key + 96)}"
-    if key == ord(" "):
-        return f"{modifier}Space"
-    if key in (curses.KEY_BACKSPACE, 127, 8):
-        return f"{modifier}BackSpace"
-    for number in range(1, 13):
-        if key == curses.KEY_F0 + number:
-            return f"{modifier}F{number}"
-    if 32 <= key <= 126:
-        char = chr(key)
-        if char.isalpha() and char.isupper():
-            return f"{modifier}Shift+{char.lower()}"
-        return f"{modifier}{char}"
-    _message(stdscr, "That key is not supported for a global shortcut.")
-    return None
+    stdscr.getch()
 
 
 def _setup_wizard(stdscr: Any, config: dict[str, Any]) -> None:
@@ -504,30 +479,25 @@ def _setup_wizard(stdscr: Any, config: dict[str, Any]) -> None:
     if not folders:
         raise RuntimeError("Add at least one valid script folder.")
     config["script_directories"] = list(dict.fromkeys(folders))
-    _draw(
-        stdscr,
-        "Global shortcuts",
-        [
-            "Use Super+Space by default. Separate additional shortcuts with commas.",
-            "Leave a comma at the end to keep one shortcut slot unassigned.",
-            "Shortcut registration is automatic on GNOME; other desktops may need",
-            "the launcher added manually in their keyboard-shortcuts settings.",
-        ],
-    )
-    shortcuts = _prompt(stdscr, "Shortcuts", "Super+Space,")
-    if shortcuts is None:
-        raise RuntimeError("Initial setup was cancelled.")
-    config["shortcuts"] = [part.strip() for part in shortcuts.split(",")]
+    config["shortcuts"] = copy.deepcopy(DEFAULT_CONFIG["shortcuts"])
     save_config(config)
     apply_gnome_shortcuts(config["shortcuts"])
+    _draw(
+        stdscr,
+        "Setup complete",
+        [
+            "On GNOME, press Super+Space to open Run Script Linux.",
+            "On other desktops, add a keyboard shortcut for:",
+            "~/.local/bin/run-script-linux",
+            "",
+            "Press any key to open the app now.",
+        ],
+    )
+    stdscr.getch()
 
 
 def _show_settings(stdscr: Any, config: dict[str, Any]) -> None:
     while True:
-        shortcuts = ", ".join(
-            f"{index + 1}: {shortcut or '(unassigned)'}"
-            for index, shortcut in enumerate(config["shortcuts"])
-        )
         lines = [
             "Script folders:",
             *[
@@ -536,7 +506,6 @@ def _show_settings(stdscr: Any, config: dict[str, Any]) -> None:
             ],
             f"Maximum results: {config['max_results']}",
             f"Sort: {config['sort_mode'].replace('_', ' ').title()}",
-            f"Shortcuts: {shortcuts}",
             "",
             "1 Add folder   2 Remove folder   3 Max results",
             "4 Sort order   5 Assign shortcut Q Back",
@@ -583,18 +552,8 @@ def _show_settings(stdscr: Any, config: dict[str, Any]) -> None:
                     ord("3"): "none",
                 }.get(choice, config["sort_mode"])
             elif key == ord("5"):
-                slot_count = max(1, len(config["shortcuts"]))
-                answer = _prompt(stdscr, f"Shortcut slot (1-{slot_count})", "1")
-                if answer and answer.isdigit():
-                    index = int(answer) - 1
-                    if not 0 <= index < slot_count:
-                        raise ValueError("Shortcut slot is out of range.")
-                    shortcut = _capture_shortcut(stdscr)
-                    if shortcut:
-                        while len(config["shortcuts"]) <= index:
-                            config["shortcuts"].append("")
-                        config["shortcuts"][index] = shortcut
-                        apply_gnome_shortcuts(config["shortcuts"])
+                _show_shortcut_help(stdscr)
+                continue
             else:
                 continue
             save_config(config)
