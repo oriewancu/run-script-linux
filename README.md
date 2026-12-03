@@ -27,7 +27,8 @@ execution history are stored in `~/.config/run-script-linux/config.json`.
 
 - Type to search filenames; valid regular expressions are supported.
 - The list shows each script's filename and type. Use Up/Down or the mouse
-  wheel to scroll; Enter or a double-click runs the selected script.
+  wheel to scroll; Enter or a double-click runs the selected script and closes
+  the TUI when it finishes.
 - Press `A` or `F2`, or right-click a script, to open its actions. The
   Information action shows its location and opens its folder in the default
   file manager.
@@ -40,8 +41,9 @@ result limit is 10; the default sort is most frequently executed.
 
 ## Keyboard shortcuts
 
-On GNOME, `Super+Space` is registered as a user custom keybinding and launches
-the installed desktop entry with `gtk-launch run-script-linux`. If needed, you
+On GNOME, `Super+Space` (Windows/Super key + Space) is registered as a user
+custom keybinding and launches the installed desktop entry with
+`gtk-launch run-script-linux`. If needed, you
 can change it in Settings > Keyboard > View and Customize Shortcuts > Custom
 Shortcuts (the entry is named "Run Script Linux 1"). On other desktop
 environments, open Keyboard Shortcuts settings and add a custom shortcut using

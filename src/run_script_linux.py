@@ -663,13 +663,11 @@ def _run_selected_script(stdscr: Any, config: dict[str, Any], path: Path) -> Non
     curses.def_prog_mode()
     curses.endwin()
     try:
-        exit_code = execute_script(path)
+        execute_script(path)
         _record_execution(config, path)
-        input(f"\nScript exited with status {exit_code}. Press Enter to return...")
-    except (OSError, RuntimeError) as error:
-        input(f"\n{error}\nPress Enter to return...")
-    curses.reset_prog_mode()
-    curses.curs_set(0)
+    finally:
+        curses.reset_prog_mode()
+        curses.curs_set(0)
 
 
 def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
@@ -747,6 +745,7 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
         elif key in (curses.KEY_ENTER, 10, 13):
             if matches:
                 _run_selected_script(stdscr, config, matches[selected])
+                return
         elif key in (ord("A"), curses.KEY_F0 + 2):
             if matches:
                 _selected_action(stdscr, matches[selected])
@@ -784,12 +783,12 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
                     last_clicked = None
                 elif mouse_state & getattr(curses, "BUTTON1_DOUBLE_CLICKED", 0):
                     _run_selected_script(stdscr, config, matches[selected])
-                    last_clicked = None
+                    return
                 elif mouse_state & getattr(curses, "BUTTON1_PRESSED", 0):
                     now = time.monotonic()
                     if last_clicked and last_clicked[0] == clicked and now - last_clicked[1] < 0.45:
                         _run_selected_script(stdscr, config, matches[selected])
-                        last_clicked = None
+                        return
                     else:
                         last_clicked = (clicked, now)
                 elif mouse_state & getattr(curses, "BUTTON1_CLICKED", 0):

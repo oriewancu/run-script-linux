@@ -3,7 +3,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
-from unittest.mock import patch
+from unittest.mock import call, patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
 
@@ -53,6 +53,80 @@ class ScriptSearchTests(unittest.TestCase):
 
 
 class ScriptUtilitiesTests(unittest.TestCase):
+    def test_running_script_restores_terminal_without_waiting_for_input(self):
+        screen = object()
+        config = {"history": {}}
+        with patch.object(app.curses, "def_prog_mode") as def_prog_mode:
+            with patch.object(app.curses, "endwin") as endwin:
+                with patch.object(app.curses, "reset_prog_mode") as reset_prog_mode:
+                    with patch.object(app.curses, "curs_set") as curs_set:
+                        with patch.object(
+                            app, "execute_script", return_value=0
+                        ) as execute:
+                            with patch.object(app, "_record_execution") as record:
+                                with patch(
+                                    "builtins.input", side_effect=AssertionError
+                                ):
+                                    app._run_selected_script(
+                                        screen, config, Path("/tmp/job.sh")
+                                    )
+
+        execute.assert_called_once_with(Path("/tmp/job.sh"))
+        record.assert_called_once_with(config, Path("/tmp/job.sh"))
+        self.assertEqual(
+            [
+                def_prog_mode.call_args,
+                endwin.call_args,
+                reset_prog_mode.call_args,
+                curs_set.call_args,
+            ],
+            [call(), call(), call(), call(0)],
+        )
+
+    def test_main_loop_exits_after_running_selected_script(self):
+        class Screen:
+            def getmaxyx(self):
+                return (24, 80)
+
+            def erase(self):
+                pass
+
+            def addnstr(self, *args):
+                pass
+
+            def refresh(self):
+                pass
+
+            def getch(self):
+                return 10
+
+        screen = Screen()
+        config = {
+            "script_directories": ["/scripts"],
+            "max_results": 10,
+            "sort_mode": "none",
+            "history": {},
+        }
+        selected_script = Path("/scripts/job.sh")
+        with patch.object(app.curses, "curs_set"):
+            with patch.object(app.curses, "noecho"):
+                with patch.object(
+                    app.curses, "start_color", side_effect=app.curses.error
+                ):
+                    with patch.object(app.curses, "mousemask"):
+                        with patch.object(
+                            app, "scan_scripts", return_value=[selected_script]
+                        ):
+                            with patch.object(
+                                app, "search_scripts", return_value=[selected_script]
+                            ):
+                                with patch.object(
+                                    app, "_run_selected_script"
+                                ) as run_selected:
+                                    app._main_loop(screen, config)
+
+        run_selected.assert_called_once_with(screen, config, selected_script)
+
     def test_setup_wizard_uses_default_shortcut_without_prompting(self):
         with tempfile.TemporaryDirectory() as temporary_directory:
             class Screen:
