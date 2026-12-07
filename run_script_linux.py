@@ -399,14 +399,40 @@ def apply_gnome_shortcuts(shortcuts: list[str]) -> None:
         raise RuntimeError(result.stderr.strip() or "Could not register GNOME shortcuts.")
 
 
-def _draw(stdscr: Any, title: str, lines: list[str], footer: str = "") -> None:
+def _draw(
+    stdscr: Any,
+    title: str,
+    lines: list[str],
+    footer: str = "",
+    selected_index: int | None = None,
+) -> None:
     stdscr.erase()
     height, width = stdscr.getmaxyx()
-    stdscr.addnstr(0, 0, title, max(0, width - 1), curses.A_BOLD)
-    for index, line in enumerate(lines[: max(0, height - 2)], start=2):
-        stdscr.addnstr(index, 0, line, max(0, width - 1))
-    if footer and height > 1:
-        stdscr.addnstr(height - 1, 0, footer, max(0, width - 1), curses.A_DIM)
+    if height < 1 or width < 3:
+        return
+
+    horizontal = "+" + "-" * max(0, width - 3) + "+"
+    stdscr.addnstr(0, 0, horizontal, width - 1, curses.A_DIM)
+    if height > 1:
+        heading = f"| {title} "
+        heading += "-" * max(0, width - len(heading) - 2) + "|"
+        stdscr.addnstr(1, 0, heading, width - 1, curses.A_BOLD)
+    for row in range(2, height):
+        stdscr.addch(row, 0, "|")
+        stdscr.addch(row, width - 2, "|")
+
+    content_height = max(0, height - (5 if footer else 3))
+    for index, line in enumerate(lines[:content_height], start=2):
+        is_selected = index - 2 == selected_index
+        attr = curses.A_REVERSE | curses.A_BOLD if is_selected else curses.A_NORMAL
+        if is_selected:
+            stdscr.addnstr(index, 2, " " * max(0, width - 4), max(0, width - 4), attr)
+        stdscr.addnstr(index, 2, line, max(0, width - 4), attr)
+    if height > 2:
+        if footer:
+            stdscr.addnstr(height - 3, 0, horizontal, width - 1, curses.A_DIM)
+            stdscr.addnstr(height - 2, 2, footer, max(0, width - 4), curses.A_DIM)
+        stdscr.addnstr(height - 1, 0, horizontal, width - 1, curses.A_DIM)
     stdscr.refresh()
 
 
@@ -438,7 +464,7 @@ def _click_regions_for_text(
         x_start = lines[line_index].find(label)
         if x_start >= 0:
             regions.append(
-                (line_index + 2, x_start, x_start + len(label), "key", key)
+                (line_index + 2, x_start + 2, x_start + len(label) + 2, "key", key)
             )
     return regions
 
@@ -661,43 +687,58 @@ def _selected_action(stdscr: Any, path: Path) -> None:
         "3 Install as a .bashrc alias",
         "4 Information / open script folder",
     ]
+    selected = 0
     while True:
         _draw(
             stdscr,
             f"Actions: {path.name}",
             [*actions, "Q Back"],
-            "Click an action or press its number",
+            "UP/DOWN Move  ENTER Select  1-4 Quick  Q Back",
+            selected_index=selected,
         )
-        click_regions = _click_regions_for_text(
-            [*actions, "Q Back"],
-            [
-                (index, action, ord(str(index + 1)))
-                for index, action in enumerate(actions)
-            ]
-            + [(len(actions), "Q Back", ord("q"))],
-        )
+        _height, width = stdscr.getmaxyx()
+        click_regions = [
+            (index + 2, 1, width - 2, "select", index)
+            for index in range(len(actions) + 1)
+        ]
         key = stdscr.getch()
         if key == curses.KEY_MOUSE:
             click = _handle_mouse_click(click_regions)
-            if click is None or click[0] != "key":
+            if click is None or click[0] != "select":
                 continue
-            key = int(click[1])
-        try:
-            if key in (ord("q"), ord("Q"), 27):
+            selected = int(click[1])
+            continue
+        if key == curses.KEY_UP:
+            selected = max(0, selected - 1)
+            continue
+        if key == curses.KEY_DOWN:
+            selected = min(len(actions), selected + 1)
+            continue
+        if key in (curses.KEY_ENTER, 10, 13):
+            if selected == len(actions):
                 return
-            if key == ord("1"):
+            action_key = ord(str(selected + 1))
+        elif key in (ord("1"), ord("2"), ord("3"), ord("4")):
+            selected = key - ord("1")
+            action_key = key
+        elif key in (ord("q"), ord("Q"), 27):
+            return
+        else:
+            continue
+        try:
+            if action_key == ord("1"):
                 launch_in_new_terminal(path)
                 _message(stdscr, "Opened a new terminal.")
-            elif key == ord("2"):
+            elif action_key == ord("2"):
                 entry = add_to_startup(path)
                 _message(stdscr, f"Added startup entry: {entry}")
-            elif key == ord("3"):
+            elif action_key == ord("3"):
                 alias_name = _prompt(stdscr, "Alias name", path.stem)
                 if alias_name is None:
                     continue
                 bashrc = install_alias(path, alias_name)
                 _message(stdscr, f"Added alias to {bashrc}. Run: source ~/.bashrc")
-            elif key == ord("4"):
+            elif action_key == ord("4"):
                 while True:
                     script_type = (
                         "Bash" if path.suffix.lower() == ".sh" else "Python"
@@ -797,104 +838,102 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
 
         height, width = stdscr.getmaxyx()
         stdscr.erase()
-        stdscr.addnstr(
-            0,
-            0,
-            "  RUN SCRIPT LINUX",
-            max(0, width - 1),
-            curses.A_BOLD | (curses.color_pair(1) if color_enabled else 0),
-        )
         accent = curses.color_pair(1) if color_enabled else curses.A_DIM
-        stdscr.addnstr(1, 0, "-" * max(0, width - 1), max(0, width - 1), accent)
+        horizontal = "+" + "-" * max(0, width - 3) + "+"
+        for row in range(2, height - 1):
+            stdscr.addch(row, 0, "|", accent)
+            stdscr.addch(row, width - 2, "|", accent)
+        stdscr.addnstr(0, 0, horizontal, width - 1, accent)
+        stdscr.addnstr(1, 0, "| RUN SCRIPT LINUX", width - 2, curses.A_BOLD | accent)
+        stdscr.addch(1, width - 2, "|", curses.A_BOLD | accent)
         stdscr.addnstr(
             2,
-            0,
-            f"  FOLDERS  {len(config['script_directories'])} configured",
-            max(0, width - 1),
-            curses.A_BOLD | (curses.color_pair(1) if color_enabled else 0),
+            2,
+            f"FOLDERS  {len(config['script_directories'])} configured"
+            f"    LIBRARY  {len(scripts)} scripts"
+            f"    SORT  {config['sort_mode'].replace('_', ' ').title()}",
+            max(0, width - 4),
         )
+        stdscr.addnstr(3, 0, horizontal, width - 1, accent)
+        search_attr = (
+            curses.color_pair(2) | curses.A_BOLD
+            if color_enabled
+            else curses.A_REVERSE | curses.A_BOLD
+        )
+        stdscr.addnstr(4, 1, " " * max(0, width - 3), max(0, width - 3), search_attr)
+        search_label = "  SEARCH ----> "
+        count_label = f"{len(matches)}/{config['max_results']}  "
         stdscr.addnstr(
-            3,
-            0,
-            f"  LIBRARY  {len(scripts)} scripts   SORT  {config['sort_mode'].replace('_', ' ').title()}",
-            max(0, width - 1),
+            4, 1, search_label, min(len(search_label), max(0, width - 2)), search_attr
         )
-        stdscr.addnstr(4, 0, "-" * max(0, width - 1), max(0, width - 1), accent)
-        stdscr.addnstr(
-            5,
-            0,
-            "  SCRIPT LIBRARY",
-            max(0, width - 1),
-            curses.A_BOLD | (curses.color_pair(1) if color_enabled else 0),
-        )
-        stdscr.addnstr(
-            6,
-            0,
-            f"  > {query}",
-            max(0, width - 1),
-            curses.A_BOLD | (curses.color_pair(1) if color_enabled else 0),
-        )
-        stdscr.addnstr(
-            6,
-            max(0, width - min(12, width - 1)),
-            f"{len(matches):>3}/{config['max_results']}",
-            max(0, min(11, width - 1)),
-            curses.A_DIM,
-        )
-        stdscr.addnstr(
-            7,
-            0,
-            "  TYPE TO FILTER  |  UP/DOWN TO NAVIGATE  |  CLICK ROW TO SELECT  |  ENTER TO RUN",
-            max(0, width - 1),
-            curses.A_DIM,
-        )
-        stdscr.addnstr(8, 0, "-" * max(0, width - 1), max(0, width - 1), accent)
-        list_top = 9
-        list_height = max(0, height - list_top - 2)
+        count_width = min(len(count_label), max(0, width - len(count_label) - 2))
+        if count_width > 0:
+            stdscr.addnstr(
+                4, width - count_width - 2, count_label, count_width, search_attr
+            )
+        query_width = max(0, width - len(search_label) - len(count_label) - 4)
+        if query_width > 0:
+            stdscr.addnstr(
+                4, 1 + len(search_label), query, query_width, search_attr
+            )
+        filter_hint = "Type to filter  Esc Clear  Click to select"
+        stdscr.addnstr(5, 2, filter_hint, max(0, width - 4), curses.A_DIM)
+        stdscr.addnstr(6, 0, horizontal, width - 1, accent)
+        list_top = 8
+        list_height = max(0, height - list_top - 3)
         first_visible = max(0, selected - list_height + 1)
-        visible_matches = matches[first_visible : first_visible + list_height]
+        type_width = min(12, max(1, width - 8))
+        type_column = width - type_width - 2
+        divider = type_column - 1
+        name_width = max(1, divider - 2)
+        stdscr.addnstr(7, 2, "SCRIPT FILE", min(name_width, 11), curses.A_BOLD | accent)
+        stdscr.addnstr(7, type_column, "TYPE", min(type_width, 4), curses.A_BOLD | accent)
+        stdscr.addch(7, divider, "|", accent)
         click_regions: list[tuple[int, int, int, str, object]] = []
-        for index, path in enumerate(visible_matches):
-            script_type = "Bash" if path.suffix.lower() == ".sh" else "Python"
-            label = f"  {path.name}    {script_type}"
-            is_selected = first_visible + index == selected
+        for row_offset, path in enumerate(matches[first_visible : first_visible + list_height]):
+            row = list_top + row_offset
+            script_index = first_visible + row_offset
+            is_selected = script_index == selected
             attr = curses.A_BOLD if is_selected else curses.A_NORMAL
             if is_selected:
                 attr |= curses.color_pair(2) if color_enabled else curses.A_REVERSE
-            stdscr.addnstr(list_top + index, 0, label, max(0, width - 1), attr)
-            click_regions.append(
-                (
-                    list_top + index,
-                    0,
-                    max(0, width - 1),
-                    "select",
-                    first_visible + index,
-                )
+                stdscr.addnstr(row, 1, " " * max(0, width - 3), max(0, width - 3), attr)
+            script_type = "Bash" if path.suffix.lower() == ".sh" else "Python"
+            stdscr.addnstr(
+                row, 2, f"{'>' if is_selected else ' '} {path.name}", name_width, attr
             )
+            stdscr.addnstr(row, type_column, script_type, type_width, attr)
+            stdscr.addch(row, divider, "|", attr if is_selected else curses.A_DIM)
+            click_regions.append((row, 1, width - 2, "select", script_index))
         if not matches and list_height:
             stdscr.addnstr(
-                list_top, 0, "  No scripts found.", max(0, width - 1), curses.A_DIM
+                list_top, 2, "No scripts found.", max(0, width - 4), curses.A_DIM
             )
-        if height > 1:
-            action_line = "  [A] ACTIONS  [ESC] CLEAR SEARCH   [S] SETTINGS  [Q] QUIT"
+        if height > 3:
+            action_line = "Up/Down Move Enter Run A Act S Setup Q Quit"
+            stdscr.addnstr(height - 3, 0, horizontal, width - 1, accent)
             stdscr.addnstr(
-                height - 2,
-                0,
-                action_line,
-                max(0, width - 1),
-                curses.A_DIM,
+                height - 2, 2, action_line, max(0, width - 4), curses.A_DIM
             )
+            stdscr.addnstr(height - 1, 0, horizontal, width - 1, accent)
             click_regions.extend(
                 [
                     (row + height - 4, x_start, x_end, kind, payload)
                     for row, x_start, x_end, kind, payload in _click_regions_for_text(
                         [action_line],
                         [
-                            (0, "[A] ACTIONS", ord("A")),
-                            (0, "[S] SETTINGS", ord("S")),
-                            (0, "[ESC] CLEAR SEARCH", 27),
-                            (0, "[Q] QUIT", ord("Q")),
+                            (0, "A Act", ord("A")),
+                            (0, "S Setup", ord("S")),
+                            (0, "Q Quit", ord("Q")),
                         ],
+                    )
+                ]
+            )
+            click_regions.extend(
+                [
+                    (row + 3, x_start, x_end, kind, payload)
+                    for row, x_start, x_end, kind, payload in _click_regions_for_text(
+                        [filter_hint], [(0, "Esc Clear", 27)]
                     )
                 ]
             )
@@ -903,9 +942,9 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
         key = stdscr.getch()
         if key in (ord("Q"), curses.KEY_F0 + 10):
             return
-        if key in (curses.KEY_UP,):
+        if key == curses.KEY_UP:
             selected = max(0, selected - 1)
-        elif key in (curses.KEY_DOWN,):
+        elif key == curses.KEY_DOWN:
             selected = min(max(0, len(matches) - 1), selected + 1)
         elif key in (curses.KEY_ENTER, 10, 13):
             if matches:
