@@ -886,16 +886,28 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
         stdscr.addnstr(4, 1, top_line, search_width, curses.A_BOLD | accent)
         stdscr.addnstr(5, 1, bottom_line, search_width, curses.A_BOLD | accent)
         stdscr.addnstr(6, 0, horizontal, width - 1, accent)
-        list_top = 8
-        list_height = max(0, height - list_top - 3)
+        action_line = (
+            "[↑/↓] Navigate   [Enter] Run   [F2] Action   [F3] Setup   [F10] Quit"
+        )
+        footer_lines = (
+            [action_line]
+            if len(action_line) <= width - 4
+            else [
+                "[↑/↓] Navigate   [Enter] Run",
+                "[F2] Action   [F3] Setup   [F10] Quit",
+            ]
+        )
+        list_top = 8 if len(footer_lines) == 1 else 7
+        list_height = max(0, height - list_top - len(footer_lines) - 2)
         first_visible = max(0, selected - list_height + 1)
         type_width = min(12, max(1, width - 8))
         type_column = width - type_width - 2
         divider = type_column - 1
         name_width = max(1, divider - 2)
-        stdscr.addnstr(7, 2, "SCRIPT FILE", min(name_width, 11), curses.A_BOLD | accent)
-        stdscr.addnstr(7, type_column, "TYPE", min(type_width, 4), curses.A_BOLD | accent)
-        stdscr.addch(7, divider, "|", accent)
+        if list_top == 8:
+            stdscr.addnstr(7, 2, "SCRIPT FILE", min(name_width, 11), curses.A_BOLD | accent)
+            stdscr.addnstr(7, type_column, "TYPE", min(type_width, 4), curses.A_BOLD | accent)
+            stdscr.addch(7, divider, "|", accent)
         click_regions: list[tuple[int, int, int, str, object]] = []
         clear_start = 1 + search_width - len(bottom_suffix) + 2
         click_regions.append(
@@ -921,21 +933,26 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
                 list_top, 2, "No scripts found.", max(0, width - 4), curses.A_DIM
             )
         if height > 3:
-            action_line = "Up/Down Move Enter Run A Act S Setup Q Quit"
-            stdscr.addnstr(height - 3, 0, horizontal, width - 1, accent)
-            stdscr.addnstr(
-                height - 2, 2, action_line, max(0, width - 4), curses.A_DIM
-            )
+            footer_top = height - len(footer_lines) - 2
+            stdscr.addnstr(footer_top, 0, horizontal, width - 1, accent)
+            for index, line in enumerate(footer_lines):
+                stdscr.addnstr(
+                    footer_top + index + 1, 2, line, max(0, width - 4), curses.A_DIM
+                )
             stdscr.addnstr(height - 1, 0, bottom_border, width - 1, accent)
             click_regions.extend(
                 [
-                    (row + height - 4, x_start, x_end, kind, payload)
+                    (row + footer_top - 1, x_start, x_end, kind, payload)
                     for row, x_start, x_end, kind, payload in _click_regions_for_text(
-                        [action_line],
+                        footer_lines,
                         [
-                            (0, "A Act", ord("A")),
-                            (0, "S Setup", ord("S")),
-                            (0, "Q Quit", ord("Q")),
+                            (0, "[F2] Action", ord("A")),
+                            (len(footer_lines) - 1, "[F3] Setup", ord("S")),
+                            (
+                                len(footer_lines) - 1,
+                                "[F10] Quit",
+                                curses.KEY_F0 + 10,
+                            ),
                         ],
                     )
                 ]
@@ -943,7 +960,7 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
         stdscr.refresh()
 
         key = stdscr.getch()
-        if key in (ord("Q"), curses.KEY_F0 + 10):
+        if key == curses.KEY_F0 + 10:
             return
         if key == curses.KEY_UP:
             selected = max(0, selected - 1)
@@ -975,7 +992,7 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
                 continue
             if click[0] == "key":
                 clicked_key = int(click[1])
-                if clicked_key == ord("Q"):
+                if clicked_key == curses.KEY_F0 + 10:
                     return
                 if clicked_key == ord("A"):
                     if matches:
