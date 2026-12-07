@@ -71,6 +71,20 @@ def load_config() -> dict[str, Any]:
         config["sort_mode"] = "mostly_executed"
     if not isinstance(config["history"], dict):
         config["history"] = {}
+    history: dict[str, dict[str, int | float]] = {}
+    for path, record in config["history"].items():
+        if not isinstance(path, str) or not isinstance(record, dict):
+            continue
+        try:
+            count = max(0, int(record.get("count", 0)))
+        except (TypeError, ValueError, OverflowError):
+            count = 0
+        try:
+            last_run = max(0.0, float(record.get("last_run", 0)))
+        except (TypeError, ValueError, OverflowError):
+            last_run = 0.0
+        history[path] = {"count": count, "last_run": last_run}
+    config["history"] = history
     return config
 
 
@@ -113,11 +127,30 @@ def scan_scripts(directories: list[str]) -> list[Path]:
 def _sort_scripts(scripts: list[Path], config: dict[str, Any]) -> list[Path]:
     history = config["history"]
     mode = config["sort_mode"]
+
+    def count_for(path: Path) -> int:
+        record = history.get(str(path), {})
+        if not isinstance(record, dict):
+            return 0
+        try:
+            return max(0, int(record.get("count", 0)))
+        except (TypeError, ValueError, OverflowError):
+            return 0
+
+    def last_run_for(path: Path) -> float:
+        record = history.get(str(path), {})
+        if not isinstance(record, dict):
+            return 0.0
+        try:
+            return max(0.0, float(record.get("last_run", 0)))
+        except (TypeError, ValueError, OverflowError):
+            return 0.0
+
     if mode == "mostly_executed":
         return sorted(
             scripts,
             key=lambda path: (
-                -int(history.get(str(path), {}).get("count", 0)),
+                -count_for(path),
                 path.name.casefold(),
             ),
         )
@@ -125,7 +158,7 @@ def _sort_scripts(scripts: list[Path], config: dict[str, Any]) -> list[Path]:
         return sorted(
             scripts,
             key=lambda path: (
-                -float(history.get(str(path), {}).get("last_run", 0)),
+                -last_run_for(path),
                 path.name.casefold(),
             ),
         )
@@ -287,7 +320,7 @@ def launch_in_new_terminal(path: Path) -> None:
     try:
         subprocess.Popen(_terminal_command(command))
     except OSError as error:
-        raise RuntimeError(f"Could not open {terminal}: {error}") from error
+        raise RuntimeError(f"Could not open a terminal: {error}") from error
 
 
 def open_script_folder(path: Path) -> None:

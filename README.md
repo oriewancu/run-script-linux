@@ -34,7 +34,7 @@ execution history are stored in `~/.config/run-script-linux/config.json`.
   Information action shows its location and opens its folder in the default
   file manager.
 - Press `S` or `F3` to change folders, the result limit, or the sort order.
-- Press Escape to clear a search and `Q` to quit.
+- Press Escape to clear a search and `F10` to quit.
 
 Scripts are executed with `bash` or the current Python interpreter. The default
 result limit is 10; the default sort is most frequently executed.

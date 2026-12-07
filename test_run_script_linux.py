@@ -32,5 +32,44 @@ class HandleMouseClickTests(unittest.TestCase):
                     )
 
 
+class RegressionTests(unittest.TestCase):
+    def test_sort_scripts_ignores_malformed_history_entries(self) -> None:
+        scripts = [
+            run_script_linux.Path("/tmp/valid.sh"),
+            run_script_linux.Path("/tmp/malformed.sh"),
+        ]
+        config = {
+            "history": {
+                str(scripts[0]): {"count": "not-a-number"},
+                str(scripts[1]): None,
+            },
+            "sort_mode": "mostly_executed",
+        }
+
+        self.assertEqual(
+            run_script_linux._sort_scripts(scripts, config),
+            sorted(scripts, key=lambda path: path.name.casefold()),
+        )
+
+        config["sort_mode"] = "recently_executed"
+        self.assertEqual(
+            run_script_linux._sort_scripts(scripts, config),
+            sorted(scripts, key=lambda path: path.name.casefold()),
+        )
+
+    def test_launch_in_new_terminal_reports_popen_error(self) -> None:
+        script = run_script_linux.Path("/tmp/example.sh")
+        with (
+            patch.object(
+                run_script_linux,
+                "_terminal_command",
+                return_value=["xterm", "-e", "bash"],
+            ),
+            patch.object(run_script_linux.subprocess, "Popen", side_effect=OSError("denied")),
+        ):
+            with self.assertRaisesRegex(RuntimeError, "Could not open a terminal"):
+                run_script_linux.launch_in_new_terminal(script)
+
+
 if __name__ == "__main__":
     unittest.main()

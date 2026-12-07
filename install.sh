@@ -7,13 +7,6 @@ INSTALL_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/$APP_NAME"
 BIN_DIR="${HOME}/.local/bin"
 APPLICATIONS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 
-read_os_id() {
-    if [[ -r /etc/os-release ]]; then
-        . /etc/os-release
-        printf '%s' "${ID:-}"
-    fi
-}
-
 has_terminal() {
     local terminal
     for terminal in \
@@ -58,19 +51,27 @@ install_packages() {
 }
 
 required_packages=()
-os_id="$(read_os_id)"
+if command -v apt-get >/dev/null 2>&1; then
+    package_manager="apt-get"
+elif command -v dnf >/dev/null 2>&1; then
+    package_manager="dnf"
+elif command -v pacman >/dev/null 2>&1; then
+    package_manager="pacman"
+elif command -v zypper >/dev/null 2>&1; then
+    package_manager="zypper"
+else
+    package_manager=""
+fi
 if ! command -v python3 >/dev/null 2>&1; then
-    case "$os_id" in
-        arch|manjaro) required_packages+=(python) ;;
+    case "$package_manager" in
+        pacman) required_packages+=(python) ;;
+        apt-get|dnf|zypper) required_packages+=(python3) ;;
         *) required_packages+=(python3) ;;
     esac
-    case "$os_id" in
-        arch|manjaro) ;;
-        *) required_packages+=(python3-curses) ;;
-    esac
 elif ! python3 -c 'import curses' >/dev/null 2>&1; then
-    case "$os_id" in
-        arch|manjaro) ;;
+    case "$package_manager" in
+        apt-get|zypper) required_packages+=(python3-curses) ;;
+        pacman|dnf) ;;
         *) required_packages+=(python3-curses) ;;
     esac
 fi
