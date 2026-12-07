@@ -800,7 +800,7 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
         stdscr.addnstr(
             0,
             0,
-            " RUN SCRIPT LINUX  /  SCRIPT WORKSPACE",
+            "  RUN SCRIPT LINUX",
             max(0, width - 1),
             curses.A_BOLD | (curses.color_pair(1) if color_enabled else 0),
         )
@@ -844,7 +844,7 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
         stdscr.addnstr(
             7,
             0,
-            "  TYPE TO FILTER  |  UP/DOWN TO NAVIGATE  |  ENTER TO RUN",
+            "  TYPE TO FILTER  |  UP/DOWN TO NAVIGATE  |  CLICK ROW TO SELECT  |  ENTER TO RUN",
             max(0, width - 1),
             curses.A_DIM,
         )
@@ -876,8 +876,7 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
                 list_top, 0, "  No scripts found.", max(0, width - 1), curses.A_DIM
             )
         if height > 1:
-            action_line = "  [A] ACTIONS  [S] SETTINGS  [ESC] CLEAR SEARCH"
-            footer_line = "  [Q] QUIT  |  CLICK ROW TO SELECT  |  ENTER TO RUN"
+            action_line = "  [A] ACTIONS  [ESC] CLEAR SEARCH   [S] SETTINGS  [Q] QUIT"
             stdscr.addnstr(
                 height - 2,
                 0,
@@ -885,23 +884,16 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
                 max(0, width - 1),
                 curses.A_DIM,
             )
-            stdscr.addnstr(
-                height - 1,
-                0,
-                footer_line,
-                max(0, width - 1),
-                curses.A_DIM,
-            )
             click_regions.extend(
                 [
                     (row + height - 4, x_start, x_end, kind, payload)
                     for row, x_start, x_end, kind, payload in _click_regions_for_text(
-                        [action_line, footer_line],
+                        [action_line],
                         [
                             (0, "[A] ACTIONS", ord("A")),
                             (0, "[S] SETTINGS", ord("S")),
                             (0, "[ESC] CLEAR SEARCH", 27),
-                            (1, "[Q] QUIT", ord("Q")),
+                            (0, "[Q] QUIT", ord("Q")),
                         ],
                     )
                 ]
