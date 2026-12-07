@@ -33,6 +33,13 @@ class HandleMouseClickTests(unittest.TestCase):
 
 
 class RegressionTests(unittest.TestCase):
+    def test_recognizes_f4_exit_keys(self) -> None:
+        f4_key = getattr(curses, "KEY_F4", curses.KEY_F0 + 4)
+        self.assertTrue(run_script_linux._is_exit_key(f4_key))
+        self.assertTrue(run_script_linux._is_exit_key(curses.KEY_F0 + 4))
+        self.assertFalse(run_script_linux._is_exit_key(curses.KEY_F0 + 2))
+        self.assertFalse(run_script_linux._is_exit_key(curses.KEY_F0 + 3))
+
     def test_sort_scripts_ignores_malformed_history_entries(self) -> None:
         scripts = [
             run_script_linux.Path("/tmp/valid.sh"),

@@ -584,6 +584,11 @@ def _handle_mouse_click(
     return None
 
 
+def _is_exit_key(key: int) -> bool:
+    f4_key = getattr(curses, "KEY_F4", curses.KEY_F0 + 4)
+    return key in (f4_key, curses.KEY_F0 + 4)
+
+
 def _prompt(stdscr: Any, label: str, default: str = "") -> str | None:
     height, width = stdscr.getmaxyx()
     row = height - 2
@@ -1020,14 +1025,14 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
         stdscr.addnstr(5, 1, bottom_line, search_width, curses.A_BOLD | accent)
         stdscr.addnstr(6, 0, horizontal, width - 1, accent)
         action_line = (
-            "[↑/↓] Navigate   [Enter] Run   [F2] Action   [F3] Settings   [F10] Quit"
+            "[↑/↓] Navigate   [Enter] Run   [F2] Action   [F3] Settings   [F4] Quit"
         )
         footer_lines = (
             [action_line]
             if len(action_line) <= width - 4
             else [
                 "[↑/↓] Navigate   [Enter] Run",
-                "[F2] Action   [F3] Settings   [F10] Quit",
+                "[F2] Action   [F3] Settings   [F4] Quit",
             ]
         )
         list_top = 8 if len(footer_lines) == 1 else 7
@@ -1083,8 +1088,8 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
                             (len(footer_lines) - 1, "[F3] Settings", ord("S")),
                             (
                                 len(footer_lines) - 1,
-                                "[F10] Quit",
-                                curses.KEY_F0 + 10,
+                                "[F4] Quit",
+                                getattr(curses, "KEY_F4", curses.KEY_F0 + 4),
                             ),
                         ],
                     )
@@ -1092,8 +1097,11 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
             )
         stdscr.refresh()
 
-        key = stdscr.getch()
-        if key == curses.KEY_F0 + 10:
+        try:
+            key = stdscr.getch()
+        except KeyboardInterrupt:
+            return
+        if _is_exit_key(key):
             return
         if key == curses.KEY_UP:
             selected = max(0, selected - 1)
@@ -1125,7 +1133,7 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
                 continue
             if click[0] == "key":
                 clicked_key = int(click[1])
-                if clicked_key == curses.KEY_F0 + 10:
+                if _is_exit_key(clicked_key):
                     return
                 if clicked_key == ord("A"):
                     if matches:
@@ -1153,6 +1161,8 @@ def run_app() -> int:
     config = load_config()
     try:
         curses.wrapper(_run_curses, config)
+    except KeyboardInterrupt:
+        return 0
     except (RuntimeError, OSError, curses.error) as error:
         print(f"{APP_NAME}: {error}", file=sys.stderr)
         return 1
