@@ -405,6 +405,10 @@ def _draw(
     lines: list[str],
     footer: str = "",
     selected_index: int | None = None,
+    app_header: bool = False,
+    accent: int = curses.A_DIM,
+    selection_attr: int = curses.A_REVERSE,
+    selection_offset: int = 0,
 ) -> None:
     stdscr.erase()
     height, width = stdscr.getmaxyx()
@@ -414,40 +418,74 @@ def _draw(
     horizontal = "├" + "─" * max(0, width - 3) + "┤"
     top_border = "╭" + "─" * max(0, width - 3) + "╮"
     bottom_border = "╰" + "─" * max(0, width - 3) + "╯"
-    stdscr.addnstr(0, 0, top_border, width - 1, curses.A_DIM)
-    if height > 1:
+    border_attr = accent if app_header else curses.A_DIM
+    stdscr.addnstr(0, 0, top_border, width - 1, border_attr)
+    if app_header and height > 2:
+        stdscr.addnstr(
+            1, 0, "│ RUN SCRIPT LINUX", width - 2, curses.A_BOLD | border_attr
+        )
+        stdscr.addnstr(1, width - 2, "│", 1, curses.A_BOLD | border_attr)
+        stdscr.addnstr(2, 0, f"│ {title}", width - 1)
+    elif height > 1:
         heading = f"│ {title} "
         heading += "─" * max(0, width - len(heading) - 2) + "│"
         stdscr.addnstr(1, 0, heading, width - 1, curses.A_BOLD)
     for row in range(2, height):
-        stdscr.addch(row, 0, "│")
-        stdscr.addch(row, width - 2, "│")
+        stdscr.addch(row, 0, "│", border_attr)
+        stdscr.addch(row, width - 2, "│", border_attr)
 
-    content_height = max(0, height - (5 if footer else 3))
-    for index, line in enumerate(lines[:content_height], start=2):
-        is_selected = index - 2 == selected_index
-        attr = curses.A_REVERSE | curses.A_BOLD if is_selected else curses.A_NORMAL
-        if is_selected:
-            stdscr.addnstr(index, 2, " " * max(0, width - 4), max(0, width - 4), attr)
-        stdscr.addnstr(index, 2, line, max(0, width - 4), attr)
+    content_offset = 4 if app_header else 2
+    if app_header and height > 3:
+        stdscr.addnstr(3, 0, horizontal, width - 1, border_attr)
+    reserved_rows = (7 if footer else 5) if app_header else (5 if footer else 3)
+    content_height = max(0, height - reserved_rows)
+    for index, line in enumerate(lines[:content_height], start=content_offset):
+        line_index = index - content_offset
+        is_selected = line_index - selection_offset == selected_index
+        if app_header and selected_index is not None:
+            if line_index < selection_offset:
+                stdscr.addnstr(index, 2, line, max(0, width - 4), curses.A_NORMAL)
+            else:
+                attr = (
+                    selection_attr | curses.A_BOLD
+                    if is_selected
+                    else curses.A_NORMAL
+                )
+                marker = f"  {'' if is_selected else ' '} "
+                stdscr.addnstr(index, 2, marker, 4, attr)
+                stdscr.addnstr(index, 6, f"{line}  ", max(0, width - 8), attr)
+        else:
+            attr = curses.A_REVERSE | curses.A_BOLD if is_selected else curses.A_NORMAL
+            if is_selected:
+                stdscr.addnstr(
+                    index,
+                    2,
+                    " " * max(0, width - 4),
+                    max(0, width - 4),
+                    attr,
+                )
+            stdscr.addnstr(index, 2, line, max(0, width - 4), attr)
     if height > 2:
         if footer:
-            stdscr.addnstr(height - 3, 0, horizontal, width - 1, curses.A_DIM)
+            stdscr.addnstr(height - 3, 0, horizontal, width - 1, border_attr)
             stdscr.addnstr(height - 2, 2, footer, max(0, width - 4), curses.A_DIM)
-        stdscr.addnstr(height - 1, 0, bottom_border, width - 1, curses.A_DIM)
+        stdscr.addnstr(height - 1, 0, bottom_border, width - 1, border_attr)
     stdscr.refresh()
 
 
-def _wait_for_terminal_size(stdscr: Any) -> bool:
+def _wait_for_terminal_size(stdscr: Any, minimum_height: int = 12) -> bool:
     while True:
         height, width = stdscr.getmaxyx()
-        if height >= 12 and width >= 50:
+        if height >= minimum_height and width >= 50:
             return True
 
         stdscr.erase()
         if height > 0 and width > 1:
             stdscr.addnstr(
-                0, 0, "Run Script Linux needs a terminal at least 50x12.", width - 1
+                0,
+                0,
+                f"Run Script Linux needs a terminal at least 50x{minimum_height}.",
+                width - 1,
             )
         if height > 2 and width > 1:
             stdscr.addnstr(2, 0, "Resize the terminal, or press q to quit.", width - 1)
@@ -457,7 +495,7 @@ def _wait_for_terminal_size(stdscr: Any) -> bool:
 
 
 def _click_regions_for_text(
-    lines: list[str], options: list[tuple[int, str, int]]
+    lines: list[str], options: list[tuple[int, str, int]], line_offset: int = 2
 ) -> list[tuple[int, int, int, str, object]]:
     regions = []
     for line_index, label, key in options:
@@ -466,7 +504,13 @@ def _click_regions_for_text(
         x_start = lines[line_index].find(label)
         if x_start >= 0:
             regions.append(
-                (line_index + 2, x_start + 2, x_start + len(label) + 2, "key", key)
+                (
+                    line_index + line_offset,
+                    x_start + 2,
+                    x_start + len(label) + 2,
+                    "key",
+                    key,
+                )
             )
     return regions
 
@@ -580,7 +624,7 @@ def _setup_wizard(stdscr: Any, config: dict[str, Any]) -> None:
     stdscr.getch()
 
 
-def _show_settings(stdscr: Any, config: dict[str, Any]) -> None:
+def _show_settings(stdscr: Any, config: dict[str, Any], accent: int) -> None:
     while True:
         lines = [
             "Script folders:",
@@ -594,7 +638,7 @@ def _show_settings(stdscr: Any, config: dict[str, Any]) -> None:
             "1 Add folder   2 Remove folder   3 Max results",
             "4 Sort order   5 Assign shortcut Q Back",
         ]
-        _draw(stdscr, "Settings", lines)
+        _draw(stdscr, "Settings", lines, app_header=True, accent=accent)
         first_action_line = len(lines) - 2
         last_action_line = len(lines) - 1
         click_regions = _click_regions_for_text(
@@ -607,6 +651,7 @@ def _show_settings(stdscr: Any, config: dict[str, Any]) -> None:
                 (last_action_line, "5 Assign shortcut", ord("5")),
                 (last_action_line, "Q Back", ord("q")),
             ],
+            line_offset=4,
         )
         key = stdscr.getch()
         if key == curses.KEY_MOUSE:
@@ -682,26 +727,35 @@ def _show_settings(stdscr: Any, config: dict[str, Any]) -> None:
             _message(stdscr, str(error))
 
 
-def _selected_action(stdscr: Any, path: Path) -> None:
+def _selected_action(
+    stdscr: Any, path: Path, accent: int, selection_attr: int
+) -> None:
+    script_type = "Bash" if path.suffix.lower() == ".sh" else "Python"
     actions = [
-        "1 Execute in a new terminal",
-        "2 Add .sh script to startup",
-        "3 Install as a .bashrc alias",
-        "4 Information / open script folder",
+        "Execute in a new terminal",
+        "Add .sh script to startup",
+        "Install as a .bashrc alias",
+        "Open containing folder",
     ]
     selected = 0
     while True:
+        if not _wait_for_terminal_size(stdscr, minimum_height=13):
+            return
         _draw(
             stdscr,
-            f"Actions: {path.name}",
-            [*actions, "Q Back"],
-            "UP/DOWN Move  ENTER Select  1-4 Quick  Q Back",
+            f"Actions: {path.name} ({script_type} script)",
+            [f"Location: {path.resolve()}", "", *actions],
+            "[↑/↓] Navigate   [Enter] Execute Action   [Esc] Back",
             selected_index=selected,
+            app_header=True,
+            accent=accent,
+            selection_attr=selection_attr,
+            selection_offset=2,
         )
         _height, width = stdscr.getmaxyx()
         click_regions = [
-            (index + 2, 1, width - 2, "select", index)
-            for index in range(len(actions) + 1)
+            (index + 6, 1, width - 2, "select", index)
+            for index in range(len(actions))
         ]
         key = stdscr.getch()
         if key == curses.KEY_MOUSE:
@@ -714,80 +768,30 @@ def _selected_action(stdscr: Any, path: Path) -> None:
             selected = max(0, selected - 1)
             continue
         if key == curses.KEY_DOWN:
-            selected = min(len(actions), selected + 1)
+            selected = min(len(actions) - 1, selected + 1)
             continue
         if key in (curses.KEY_ENTER, 10, 13):
-            if selected == len(actions):
-                return
-            action_key = ord(str(selected + 1))
-        elif key in (ord("1"), ord("2"), ord("3"), ord("4")):
-            selected = key - ord("1")
-            action_key = key
+            action_index = selected
         elif key in (ord("q"), ord("Q"), 27):
             return
         else:
             continue
         try:
-            if action_key == ord("1"):
+            if action_index == 0:
                 launch_in_new_terminal(path)
                 _message(stdscr, "Opened a new terminal.")
-            elif action_key == ord("2"):
+            elif action_index == 1:
                 entry = add_to_startup(path)
                 _message(stdscr, f"Added startup entry: {entry}")
-            elif action_key == ord("3"):
+            elif action_index == 2:
                 alias_name = _prompt(stdscr, "Alias name", path.stem)
                 if alias_name is None:
                     continue
                 bashrc = install_alias(path, alias_name)
                 _message(stdscr, f"Added alias to {bashrc}. Run: source ~/.bashrc")
-            elif action_key == ord("4"):
-                while True:
-                    script_type = (
-                        "Bash" if path.suffix.lower() == ".sh" else "Python"
-                    )
-                    _draw(
-                        stdscr,
-                        "Script information",
-                        [
-                            f"Name: {path.name}",
-                            f"Type: {script_type}",
-                            f"Location: {path.resolve()}",
-                            "",
-                            "1 Open containing folder",
-                            "Q Back",
-                        ],
-                        "Click Location / Open folder or press 1",
-                    )
-                    info_lines = [
-                        f"Name: {path.name}",
-                        f"Type: {script_type}",
-                        f"Location: {path.resolve()}",
-                        "",
-                        "1 Open containing folder",
-                        "Q Back",
-                    ]
-                    info_click_regions = _click_regions_for_text(
-                        info_lines,
-                        [
-                            (4, info_lines[4], ord("1")),
-                            (5, info_lines[5], ord("q")),
-                        ],
-                    )
-                    info_key = stdscr.getch()
-                    if info_key == curses.KEY_MOUSE:
-                        click = _handle_mouse_click(info_click_regions)
-                        if click is None or click[0] != "key":
-                            continue
-                        info_key = int(click[1])
-                    if info_key in (ord("q"), ord("Q"), 27):
-                        break
-                    if info_key == ord("1"):
-                        try:
-                            open_script_folder(path)
-                            _message(stdscr, "Opened the script folder.")
-                        except (OSError, RuntimeError) as error:
-                            _message(stdscr, str(error))
-                continue
+            elif action_index == 3:
+                open_script_folder(path)
+                _message(stdscr, "Opened the script folder.")
         except (OSError, RuntimeError, ValueError) as error:
             _message(stdscr, str(error))
 
@@ -841,6 +845,9 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
         height, width = stdscr.getmaxyx()
         stdscr.erase()
         accent = curses.color_pair(1) if color_enabled else curses.A_DIM
+        selection_attr = (
+            curses.color_pair(2) if color_enabled else curses.A_REVERSE
+        )
         horizontal = "├" + "─" * max(0, width - 3) + "┤"
         top_border = "╭" + "─" * max(0, width - 3) + "╮"
         bottom_border = "╰" + "─" * max(0, width - 3) + "╯"
@@ -972,9 +979,9 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
                 return
         elif key in (ord("A"), curses.KEY_F0 + 2):
             if matches:
-                _selected_action(stdscr, matches[selected])
+                _selected_action(stdscr, matches[selected], accent, selection_attr)
         elif key in (ord("S"), curses.KEY_F0 + 3):
-            _show_settings(stdscr, config)
+            _show_settings(stdscr, config, accent)
             query = ""
             selected = 0
         elif key in (27,):
@@ -996,10 +1003,12 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
                     return
                 if clicked_key == ord("A"):
                     if matches:
-                        _selected_action(stdscr, matches[selected])
+                        _selected_action(
+                            stdscr, matches[selected], accent, selection_attr
+                        )
                     continue
                 if clicked_key == ord("S"):
-                    _show_settings(stdscr, config)
+                    _show_settings(stdscr, config, accent)
                     query = ""
                     selected = 0
                     continue
