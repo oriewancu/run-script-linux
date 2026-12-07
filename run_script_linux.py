@@ -859,29 +859,32 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
             max(0, width - 4),
         )
         stdscr.addnstr(3, 0, horizontal, width - 1, accent)
-        search_attr = (
-            curses.color_pair(2) | curses.A_BOLD
-            if color_enabled
-            else curses.A_REVERSE | curses.A_BOLD
+        search_width = max(0, width - 3)
+        search_label = "╭─ Type to filter"
+        count_label = f"{len(matches)}/{config['max_results']}"
+        top_suffix = f" {count_label} ╮"
+        top_line = (
+            search_label
+            + " " * max(0, search_width - len(search_label) - len(top_suffix))
+            + top_suffix
         )
-        stdscr.addnstr(4, 1, " " * max(0, width - 3), max(0, width - 3), search_attr)
-        search_label = "  SEARCH ----> "
-        count_label = f"{len(matches)}/{config['max_results']}  "
-        stdscr.addnstr(
-            4, 1, search_label, min(len(search_label), max(0, width - 2)), search_attr
+        prompt = "╰─▸ "
+        clear_hint = "[Esc] Clear"
+        bottom_suffix = f" {clear_hint} ╯"
+        query_width = max(0, search_width - len(prompt) - len(bottom_suffix))
+        visible_query = query[:query_width]
+        bottom_line = (
+            prompt
+            + visible_query
+            + " "
+            * max(
+                0,
+                search_width - len(prompt) - len(visible_query) - len(bottom_suffix),
+            )
+            + bottom_suffix
         )
-        count_width = min(len(count_label), max(0, width - len(count_label) - 2))
-        if count_width > 0:
-            stdscr.addnstr(
-                4, width - count_width - 2, count_label, count_width, search_attr
-            )
-        query_width = max(0, width - len(search_label) - len(count_label) - 4)
-        if query_width > 0:
-            stdscr.addnstr(
-                4, 1 + len(search_label), query, query_width, search_attr
-            )
-        filter_hint = "Type to filter  Esc Clear  Click to select"
-        stdscr.addnstr(5, 2, filter_hint, max(0, width - 4), curses.A_DIM)
+        stdscr.addnstr(4, 1, top_line, search_width, curses.A_BOLD | accent)
+        stdscr.addnstr(5, 1, bottom_line, search_width, curses.A_BOLD | accent)
         stdscr.addnstr(6, 0, horizontal, width - 1, accent)
         list_top = 8
         list_height = max(0, height - list_top - 3)
@@ -894,6 +897,10 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
         stdscr.addnstr(7, type_column, "TYPE", min(type_width, 4), curses.A_BOLD | accent)
         stdscr.addch(7, divider, "|", accent)
         click_regions: list[tuple[int, int, int, str, object]] = []
+        clear_start = 1 + search_width - len(bottom_suffix) + 2
+        click_regions.append(
+            (5, clear_start, clear_start + len(clear_hint), "key", 27)
+        )
         for row_offset, path in enumerate(matches[first_visible : first_visible + list_height]):
             row = list_top + row_offset
             script_index = first_visible + row_offset
@@ -930,14 +937,6 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
                             (0, "S Setup", ord("S")),
                             (0, "Q Quit", ord("Q")),
                         ],
-                    )
-                ]
-            )
-            click_regions.extend(
-                [
-                    (row + 3, x_start, x_end, kind, payload)
-                    for row, x_start, x_end, kind, payload in _click_regions_for_text(
-                        [filter_hint], [(0, "Esc Clear", 27)]
                     )
                 ]
             )
