@@ -33,8 +33,7 @@ execution history are stored in `~/.config/run-script-linux/config.json`.
   actions. Click an action in its menu to choose it. The
   Information action shows its location and opens its folder in the default
   file manager.
-- Press `S` or `F3` to change folders or the result limit and sort order, or to
-  view shortcut setup guidance.
+- Press `S` or `F3` to change folders, the result limit, or the sort order.
 - Press Escape to clear a search and `Q` to quit.
 
 Scripts are executed with `bash` or the current Python interpreter. The default

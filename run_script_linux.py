@@ -403,12 +403,13 @@ def _draw(
     stdscr: Any,
     title: str,
     lines: list[str],
-    footer: str = "",
+    footer: str | list[str] = "",
     selected_index: int | None = None,
     app_header: bool = False,
     accent: int = curses.A_DIM,
     selection_attr: int = curses.A_REVERSE,
     selection_offset: int = 0,
+    header_separator: bool = True,
 ) -> None:
     stdscr.erase()
     height, width = stdscr.getmaxyx()
@@ -435,9 +436,14 @@ def _draw(
         stdscr.addch(row, width - 2, "│", border_attr)
 
     content_offset = 4 if app_header else 2
-    if app_header and height > 3:
+    if app_header and header_separator and height > 3:
         stdscr.addnstr(3, 0, horizontal, width - 1, border_attr)
-    reserved_rows = (7 if footer else 5) if app_header else (5 if footer else 3)
+    footer_lines = footer.splitlines() if isinstance(footer, str) else footer
+    reserved_rows = (
+        5 + len(footer_lines) + (1 if footer_lines else 0)
+        if app_header
+        else 3 + len(footer_lines) + (1 if footer_lines else 0)
+    )
     content_height = max(0, height - reserved_rows)
     for index, line in enumerate(lines[:content_height], start=content_offset):
         line_index = index - content_offset
@@ -466,9 +472,17 @@ def _draw(
                 )
             stdscr.addnstr(index, 2, line, max(0, width - 4), attr)
     if height > 2:
-        if footer:
-            stdscr.addnstr(height - 3, 0, horizontal, width - 1, border_attr)
-            stdscr.addnstr(height - 2, 2, footer, max(0, width - 4), curses.A_DIM)
+        if footer_lines:
+            footer_top = height - len(footer_lines) - 2
+            stdscr.addnstr(footer_top, 0, horizontal, width - 1, border_attr)
+            for index, line in enumerate(footer_lines):
+                stdscr.addnstr(
+                    footer_top + index + 1,
+                    2,
+                    line,
+                    max(0, width - 4),
+                    curses.A_DIM,
+                )
         stdscr.addnstr(height - 1, 0, bottom_border, width - 1, border_attr)
     stdscr.refresh()
 
@@ -539,23 +553,56 @@ def _handle_mouse_click(
 
 
 def _prompt(stdscr: Any, label: str, default: str = "") -> str | None:
-    curses.echo()
-    curses.curs_set(1)
     height, width = stdscr.getmaxyx()
     row = height - 2
-    stdscr.move(row, 0)
-    stdscr.clrtoeol()
+    column = 2
+    available_width = max(0, width - 4)
     prompt = f"{label}{f' [{default}]' if default else ''}: "
-    stdscr.addnstr(row, 0, prompt, max(0, width - 1))
-    stdscr.refresh()
-    try:
-        answer = stdscr.getstr(
-            row, min(len(prompt), width - 1), max(1, width - len(prompt) - 1)
+    visible_prompt = prompt[:available_width]
+    input_width = available_width - len(visible_prompt)
+    value = ""
+
+    def redraw() -> None:
+        stdscr.addnstr(row, column, " " * available_width, available_width)
+        stdscr.addnstr(row, column, visible_prompt + value, available_width)
+        cursor_column = min(
+            column + len(visible_prompt) + len(value),
+            width - 3,
         )
+        stdscr.move(row, cursor_column)
+
+    curses.noecho()
+    curses.curs_set(1)
+    try:
+        redraw()
+        stdscr.refresh()
+        while True:
+            key = stdscr.get_wch()
+            if isinstance(key, int):
+                if key in (27, 3):
+                    return None
+                if key in (curses.KEY_ENTER, 10, 13):
+                    break
+                if key in (curses.KEY_BACKSPACE, 127, 8):
+                    value = value[:-1]
+                else:
+                    continue
+            elif key in ("\x1b", "\x03"):
+                return None
+            elif key in ("\n", "\r"):
+                break
+            elif key in ("\b", "\x7f"):
+                value = value[:-1]
+            elif key.isprintable() and len(value) < input_width:
+                value += key
+            else:
+                continue
+            redraw()
+            stdscr.refresh()
     finally:
         curses.noecho()
         curses.curs_set(0)
-    value = answer.decode("utf-8", errors="replace").strip()
+    value = value.strip()
     if value.lower() == "cancel":
         return None
     return value or default
@@ -563,24 +610,6 @@ def _prompt(stdscr: Any, label: str, default: str = "") -> str | None:
 
 def _message(stdscr: Any, text: str) -> None:
     _draw(stdscr, APP_NAME, [text], "Press any key to continue")
-    stdscr.getch()
-
-
-def _show_shortcut_help(stdscr: Any) -> None:
-    _draw(
-        stdscr,
-        "Assign shortcut",
-        [
-            "GNOME: Settings > Keyboard > View and Customize Shortcuts.",
-            "Open Custom Shortcuts; edit Run Script Linux 1 or add a shortcut.",
-            "Command: gtk-launch run-script-linux",
-            "Other desktops: open Keyboard Shortcuts settings and add a",
-            "custom shortcut. Select Run Script Linux if offered, or use:",
-            "~/.local/bin/run-script-linux",
-            "Choose a key combination that is not reserved by the desktop.",
-        ],
-        "Press any key to return",
-    )
     stdscr.getch()
 
 
@@ -624,8 +653,84 @@ def _setup_wizard(stdscr: Any, config: dict[str, Any]) -> None:
     stdscr.getch()
 
 
-def _show_settings(stdscr: Any, config: dict[str, Any], accent: int) -> None:
+def _choose_sort_mode(
+    stdscr: Any,
+    sort_mode: str,
+    accent: int,
+    selection_attr: int,
+) -> str | None:
+    options = [
+        ("Mostly executed", "mostly_executed"),
+        ("Recently executed", "recently_executed"),
+        ("None (discovery order)", "none"),
+    ]
+    selected = next(
+        (index for index, (_, mode) in enumerate(options) if mode == sort_mode),
+        0,
+    )
+    lines = [label for label, _ in options]
+
     while True:
+        _draw(
+            stdscr,
+            "Change Sort List",
+            lines,
+            "[↑/↓] Navigate   [Enter] Select   [Esc] Back",
+            selected_index=selected,
+            app_header=True,
+            accent=accent,
+            selection_attr=selection_attr,
+        )
+        _height, width = stdscr.getmaxyx()
+        click_regions = [
+            (index + 4, 1, width - 2, "select", index)
+            for index in range(len(options))
+        ]
+        key = stdscr.getch()
+        if key == curses.KEY_MOUSE:
+            click = _handle_mouse_click(click_regions)
+            if click is None or click[0] != "select":
+                continue
+            selected = int(click[1])
+        elif key == curses.KEY_UP:
+            selected = max(0, selected - 1)
+        elif key == curses.KEY_DOWN:
+            selected = min(len(options) - 1, selected + 1)
+        elif key in (curses.KEY_ENTER, 10, 13):
+            return options[selected][1]
+        elif key in (ord("q"), ord("Q"), 27):
+            return None
+
+
+def _show_settings(
+    stdscr: Any,
+    config: dict[str, Any],
+    accent: int,
+    selection_attr: int,
+) -> None:
+    while True:
+        height, width = stdscr.getmaxyx()
+        actions = [
+            ("[1] Add folder", ord("1")),
+            ("[2] Remove folder", ord("2")),
+            ("[3] Change Max results", ord("3")),
+            ("[4] Change Sort List", ord("4")),
+            ("[Esc] Back", 27),
+        ]
+        footer_lines: list[str] = []
+        footer_actions: list[list[tuple[str, int]]] = []
+        max_line_width = max(1, width - 4)
+        for label, key in actions:
+            if (
+                footer_lines
+                and len(footer_lines[-1]) + 2 + len(label) <= max_line_width
+            ):
+                footer_lines[-1] += f"  {label}"
+                footer_actions[-1].append((label, key))
+            else:
+                footer_lines.append(label)
+                footer_actions.append([(label, key)])
+
         lines = [
             "Script folders:",
             *[
@@ -634,24 +739,39 @@ def _show_settings(stdscr: Any, config: dict[str, Any], accent: int) -> None:
             ],
             f"Maximum results: {config['max_results']}",
             f"Sort: {config['sort_mode'].replace('_', ' ').title()}",
-            "",
-            "1 Add folder   2 Remove folder   3 Max results",
-            "4 Sort order   5 Assign shortcut Q Back",
         ]
-        _draw(stdscr, "Settings", lines, app_header=True, accent=accent)
-        first_action_line = len(lines) - 2
-        last_action_line = len(lines) - 1
-        click_regions = _click_regions_for_text(
+        _draw(
+            stdscr,
+            "Settings",
             lines,
+            footer=footer_lines,
+            app_header=True,
+            accent=accent,
+        )
+        field_labels = [
+            (0, "Script folders:"),
+            (len(config["script_directories"]) + 1, "Maximum results:"),
+            (len(config["script_directories"]) + 2, "Sort:"),
+        ]
+        visible_line_count = max(0, height - 6 - len(footer_lines))
+        for line_index, label in field_labels:
+            if line_index < visible_line_count:
+                stdscr.addnstr(
+                    line_index + 4,
+                    2,
+                    label,
+                    len(label),
+                    curses.A_BOLD | accent,
+                )
+        stdscr.refresh()
+        click_regions = _click_regions_for_text(
+            footer_lines,
             [
-                (first_action_line, "1 Add folder", ord("1")),
-                (first_action_line, "2 Remove folder", ord("2")),
-                (first_action_line, "3 Max results", ord("3")),
-                (last_action_line, "4 Sort order", ord("4")),
-                (last_action_line, "5 Assign shortcut", ord("5")),
-                (last_action_line, "Q Back", ord("q")),
+                (line_index, label, key)
+                for line_index, line_actions in enumerate(footer_actions)
+                for label, key in line_actions
             ],
-            line_offset=4,
+            line_offset=height - len(footer_lines) - 1,
         )
         key = stdscr.getch()
         if key == curses.KEY_MOUSE:
@@ -664,6 +784,8 @@ def _show_settings(stdscr: Any, config: dict[str, Any], accent: int) -> None:
         try:
             if key == ord("1"):
                 answer = _prompt(stdscr, "Folder to add")
+                if answer is None:
+                    continue
                 if answer:
                     folder = Path(answer).expanduser()
                     if not folder.is_dir():
@@ -673,53 +795,25 @@ def _show_settings(stdscr: Any, config: dict[str, Any], accent: int) -> None:
                         config["script_directories"].append(resolved)
             elif key == ord("2"):
                 answer = _prompt(stdscr, "Folder number to remove")
+                if answer is None:
+                    continue
                 if answer and answer.isdigit():
                     index = int(answer) - 1
                     if 0 <= index < len(config["script_directories"]):
                         config["script_directories"].pop(index)
             elif key == ord("3"):
                 answer = _prompt(stdscr, "Maximum results", str(config["max_results"]))
+                if answer is None:
+                    continue
                 if answer:
                     config["max_results"] = max(1, min(200, int(answer)))
             elif key == ord("4"):
-                _draw(
-                    stdscr,
-                    "Sort order",
-                    [
-                        "1 Mostly executed",
-                        "2 Recently executed",
-                        "3 None (discovery order)",
-                        "Q Cancel",
-                    ],
+                sort_mode = _choose_sort_mode(
+                    stdscr, config["sort_mode"], accent, selection_attr
                 )
-                sort_lines = [
-                    "1 Mostly executed",
-                    "2 Recently executed",
-                    "3 None (discovery order)",
-                    "Q Cancel",
-                ]
-                sort_click_regions = _click_regions_for_text(
-                    sort_lines,
-                    [
-                        (0, sort_lines[0], ord("1")),
-                        (1, sort_lines[1], ord("2")),
-                        (2, sort_lines[2], ord("3")),
-                        (3, sort_lines[3], ord("q")),
-                    ],
-                )
-                choice = stdscr.getch()
-                if choice == curses.KEY_MOUSE:
-                    click = _handle_mouse_click(sort_click_regions)
-                    if click is not None and click[0] == "key":
-                        choice = int(click[1])
-                config["sort_mode"] = {
-                    ord("1"): "mostly_executed",
-                    ord("2"): "recently_executed",
-                    ord("3"): "none",
-                }.get(choice, config["sort_mode"])
-            elif key == ord("5"):
-                _show_shortcut_help(stdscr)
-                continue
+                if sort_mode is None:
+                    continue
+                config["sort_mode"] = sort_mode
             else:
                 continue
             save_config(config)
@@ -981,7 +1075,7 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
             if matches:
                 _selected_action(stdscr, matches[selected], accent, selection_attr)
         elif key in (ord("S"), curses.KEY_F0 + 3):
-            _show_settings(stdscr, config, accent)
+            _show_settings(stdscr, config, accent, selection_attr)
             query = ""
             selected = 0
         elif key in (27,):
@@ -1008,7 +1102,7 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
                         )
                     continue
                 if clicked_key == ord("S"):
-                    _show_settings(stdscr, config, accent)
+                    _show_settings(stdscr, config, accent, selection_attr)
                     query = ""
                     selected = 0
                     continue
