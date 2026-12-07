@@ -911,7 +911,7 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
                 stdscr.addnstr(row, 1, " " * max(0, width - 3), max(0, width - 3), attr)
             script_type = "Bash" if path.suffix.lower() == ".sh" else "Python"
             stdscr.addnstr(
-                row, 2, f"{'>' if is_selected else ' '} {path.name}", name_width, attr
+                row, 2, f"{'' if is_selected else ' '} {path.name}", name_width, attr
             )
             stdscr.addnstr(row, type_column, script_type, type_width, attr)
             stdscr.addch(row, divider, "|", attr if is_selected else curses.A_DIM)
