@@ -26,10 +26,11 @@ execution history are stored in `~/.config/run-script-linux/config.json`.
 ## Use
 
 - Type to search filenames; valid regular expressions are supported.
-- The list shows each script's filename and type. Use Up/Down or the mouse
-  wheel to scroll; Enter or a double-click runs the selected script and closes
-  the TUI when it finishes.
-- Press `A` or `F2`, or right-click a script, to open its actions. The
+- The list shows each script's filename and type. Use Up/Down or click a row
+  to select it; press Enter to run the selected script and close the TUI when
+  it finishes.
+- Press `A` or `F2`, or click `[A] ACTIONS`, to open the selected script's
+  actions. Click an action in its menu to choose it. The
   Information action shows its location and opens its folder in the default
   file manager.
 - Press `S` or `F3` to change folders or the result limit and sort order, or to

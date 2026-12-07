@@ -410,6 +410,62 @@ def _draw(stdscr: Any, title: str, lines: list[str], footer: str = "") -> None:
     stdscr.refresh()
 
 
+def _wait_for_terminal_size(stdscr: Any) -> bool:
+    while True:
+        height, width = stdscr.getmaxyx()
+        if height >= 12 and width >= 50:
+            return True
+
+        stdscr.erase()
+        if height > 0 and width > 1:
+            stdscr.addnstr(
+                0, 0, "Run Script Linux needs a terminal at least 50x12.", width - 1
+            )
+        if height > 2 and width > 1:
+            stdscr.addnstr(2, 0, "Resize the terminal, or press q to quit.", width - 1)
+        stdscr.refresh()
+        if stdscr.getch() in (ord("q"), ord("Q")):
+            return False
+
+
+def _click_regions_for_text(
+    lines: list[str], options: list[tuple[int, str, int]]
+) -> list[tuple[int, int, int, str, object]]:
+    regions = []
+    for line_index, label, key in options:
+        if not 0 <= line_index < len(lines):
+            continue
+        x_start = lines[line_index].find(label)
+        if x_start >= 0:
+            regions.append(
+                (line_index + 2, x_start, x_start + len(label), "key", key)
+            )
+    return regions
+
+
+def _handle_mouse_click(
+    click_regions: list[tuple[int, int, int, str, object]]
+) -> tuple[str, object] | None:
+    try:
+        _device_id, x, y, _z, button_state = curses.getmouse()
+    except curses.error:
+        return None
+
+    click_mask = (
+        getattr(curses, "BUTTON1_CLICKED", 0)
+        | getattr(curses, "BUTTON1_DOUBLE_CLICKED", 0)
+        | getattr(curses, "BUTTON1_PRESSED", 0)
+        | getattr(curses, "BUTTON1_RELEASED", 0)
+    )
+    if not click_mask or not button_state & click_mask:
+        return None
+
+    for region_y, x_start, x_end, kind, payload in reversed(click_regions):
+        if region_y == y and x_start <= x < x_end:
+            return kind, payload
+    return None
+
+
 def _prompt(stdscr: Any, label: str, default: str = "") -> str | None:
     curses.echo()
     curses.curs_set(1)
@@ -511,7 +567,25 @@ def _show_settings(stdscr: Any, config: dict[str, Any]) -> None:
             "4 Sort order   5 Assign shortcut Q Back",
         ]
         _draw(stdscr, "Settings", lines)
+        first_action_line = len(lines) - 2
+        last_action_line = len(lines) - 1
+        click_regions = _click_regions_for_text(
+            lines,
+            [
+                (first_action_line, "1 Add folder", ord("1")),
+                (first_action_line, "2 Remove folder", ord("2")),
+                (first_action_line, "3 Max results", ord("3")),
+                (last_action_line, "4 Sort order", ord("4")),
+                (last_action_line, "5 Assign shortcut", ord("5")),
+                (last_action_line, "Q Back", ord("q")),
+            ],
+        )
         key = stdscr.getch()
+        if key == curses.KEY_MOUSE:
+            click = _handle_mouse_click(click_regions)
+            if click is None or click[0] != "key":
+                continue
+            key = int(click[1])
         if key in (ord("q"), ord("Q"), 27):
             return
         try:
@@ -545,7 +619,26 @@ def _show_settings(stdscr: Any, config: dict[str, Any]) -> None:
                         "Q Cancel",
                     ],
                 )
+                sort_lines = [
+                    "1 Mostly executed",
+                    "2 Recently executed",
+                    "3 None (discovery order)",
+                    "Q Cancel",
+                ]
+                sort_click_regions = _click_regions_for_text(
+                    sort_lines,
+                    [
+                        (0, sort_lines[0], ord("1")),
+                        (1, sort_lines[1], ord("2")),
+                        (2, sort_lines[2], ord("3")),
+                        (3, sort_lines[3], ord("q")),
+                    ],
+                )
                 choice = stdscr.getch()
+                if choice == curses.KEY_MOUSE:
+                    click = _handle_mouse_click(sort_click_regions)
+                    if click is not None and click[0] == "key":
+                        choice = int(click[1])
                 config["sort_mode"] = {
                     ord("1"): "mostly_executed",
                     ord("2"): "recently_executed",
@@ -575,19 +668,20 @@ def _selected_action(stdscr: Any, path: Path) -> None:
             [*actions, "Q Back"],
             "Click an action or press its number",
         )
+        click_regions = _click_regions_for_text(
+            [*actions, "Q Back"],
+            [
+                (index, action, ord(str(index + 1)))
+                for index, action in enumerate(actions)
+            ]
+            + [(len(actions), "Q Back", ord("q"))],
+        )
         key = stdscr.getch()
         if key == curses.KEY_MOUSE:
-            try:
-                _, _, mouse_y, _, mouse_state = curses.getmouse()
-            except curses.error:
+            click = _handle_mouse_click(click_regions)
+            if click is None or click[0] != "key":
                 continue
-            if mouse_state & (curses.BUTTON1_CLICKED | curses.BUTTON1_PRESSED):
-                if 2 <= mouse_y < 2 + len(actions):
-                    key = ord(str(mouse_y - 1))
-                else:
-                    continue
-            else:
-                continue
+            key = int(click[1])
         try:
             if key in (ord("q"), ord("Q"), 27):
                 return
@@ -621,21 +715,27 @@ def _selected_action(stdscr: Any, path: Path) -> None:
                         ],
                         "Click Location / Open folder or press 1",
                     )
+                    info_lines = [
+                        f"Name: {path.name}",
+                        f"Type: {script_type}",
+                        f"Location: {path.resolve()}",
+                        "",
+                        "1 Open containing folder",
+                        "Q Back",
+                    ]
+                    info_click_regions = _click_regions_for_text(
+                        info_lines,
+                        [
+                            (4, info_lines[4], ord("1")),
+                            (5, info_lines[5], ord("q")),
+                        ],
+                    )
                     info_key = stdscr.getch()
                     if info_key == curses.KEY_MOUSE:
-                        try:
-                            _, _, mouse_y, _, mouse_state = curses.getmouse()
-                        except curses.error:
+                        click = _handle_mouse_click(info_click_regions)
+                        if click is None or click[0] != "key":
                             continue
-                        if mouse_state & (
-                            curses.BUTTON1_CLICKED | curses.BUTTON1_PRESSED
-                        ):
-                            if mouse_y in (4, 6):
-                                info_key = ord("1")
-                            else:
-                                continue
-                        else:
-                            continue
+                        info_key = int(click[1])
                     if info_key in (ord("q"), ord("Q"), 27):
                         break
                     if info_key == ord("1"):
@@ -671,22 +771,23 @@ def _run_selected_script(stdscr: Any, config: dict[str, Any], path: Path) -> Non
 
 
 def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
+    stdscr.keypad(True)
     curses.curs_set(0)
     curses.noecho()
     try:
         curses.start_color()
         curses.use_default_colors()
-        curses.init_pair(1, curses.COLOR_CYAN, -1)
-        curses.init_pair(2, curses.COLOR_BLACK, curses.COLOR_CYAN)
-        curses.init_pair(3, curses.COLOR_YELLOW, -1)
+        curses.init_pair(1, curses.COLOR_GREEN, -1)
+        curses.init_pair(2, curses.COLOR_BLACK, curses.COLOR_GREEN)
         color_enabled = True
     except curses.error:
         color_enabled = False
     curses.mousemask(curses.ALL_MOUSE_EVENTS)
     query = ""
     selected = 0
-    last_clicked: tuple[int, float] | None = None
     while True:
+        if not _wait_for_terminal_size(stdscr):
+            return
         scripts = scan_scripts(config["script_directories"])
         matches = search_scripts(scripts, query, config)
         if matches:
@@ -699,23 +800,60 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
         stdscr.addnstr(
             0,
             0,
-            " RUN SCRIPT LINUX  /  SCRIPT MANAGER",
+            " RUN SCRIPT LINUX  /  SCRIPT WORKSPACE",
             max(0, width - 1),
             curses.A_BOLD | (curses.color_pair(1) if color_enabled else 0),
         )
-        stdscr.addnstr(1, 0, "-" * max(0, width - 1), max(0, width - 1), curses.A_DIM)
+        accent = curses.color_pair(1) if color_enabled else curses.A_DIM
+        stdscr.addnstr(1, 0, "-" * max(0, width - 1), max(0, width - 1), accent)
+        stdscr.addnstr(
+            2,
+            0,
+            f"  FOLDERS  {len(config['script_directories'])} configured",
+            max(0, width - 1),
+            curses.A_BOLD | (curses.color_pair(1) if color_enabled else 0),
+        )
         stdscr.addnstr(
             3,
             0,
-            f" Search  > {query}",
+            f"  LIBRARY  {len(scripts)} scripts   SORT  {config['sort_mode'].replace('_', ' ').title()}",
             max(0, width - 1),
-            curses.color_pair(3) if color_enabled else curses.A_BOLD,
         )
-        stdscr.addnstr(4, 0, "-" * max(0, width - 1), max(0, width - 1), curses.A_DIM)
-        list_top = 5
+        stdscr.addnstr(4, 0, "-" * max(0, width - 1), max(0, width - 1), accent)
+        stdscr.addnstr(
+            5,
+            0,
+            "  SCRIPT LIBRARY",
+            max(0, width - 1),
+            curses.A_BOLD | (curses.color_pair(1) if color_enabled else 0),
+        )
+        stdscr.addnstr(
+            6,
+            0,
+            f"  > {query}",
+            max(0, width - 1),
+            curses.A_BOLD | (curses.color_pair(1) if color_enabled else 0),
+        )
+        stdscr.addnstr(
+            6,
+            max(0, width - min(12, width - 1)),
+            f"{len(matches):>3}/{config['max_results']}",
+            max(0, min(11, width - 1)),
+            curses.A_DIM,
+        )
+        stdscr.addnstr(
+            7,
+            0,
+            "  TYPE TO FILTER  |  UP/DOWN TO NAVIGATE  |  ENTER TO RUN",
+            max(0, width - 1),
+            curses.A_DIM,
+        )
+        stdscr.addnstr(8, 0, "-" * max(0, width - 1), max(0, width - 1), accent)
+        list_top = 9
         list_height = max(0, height - list_top - 2)
         first_visible = max(0, selected - list_height + 1)
         visible_matches = matches[first_visible : first_visible + list_height]
+        click_regions: list[tuple[int, int, int, str, object]] = []
         for index, path in enumerate(visible_matches):
             script_type = "Bash" if path.suffix.lower() == ".sh" else "Python"
             label = f"  {path.name}    {script_type}"
@@ -724,15 +862,50 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
             if is_selected:
                 attr |= curses.color_pair(2) if color_enabled else curses.A_REVERSE
             stdscr.addnstr(list_top + index, 0, label, max(0, width - 1), attr)
-        if not matches:
-            stdscr.addnstr(list_top, 0, "  No scripts found.", max(0, width - 1))
-        stdscr.addnstr(
-            height - 1,
-            0,
-            "Wheel/Up/Down scroll  Enter run  A/F2 actions  S/F3 settings  Double-click run  Right-click menu  Q quit",
-            max(0, width - 1),
-            curses.A_DIM,
-        )
+            click_regions.append(
+                (
+                    list_top + index,
+                    0,
+                    max(0, width - 1),
+                    "select",
+                    first_visible + index,
+                )
+            )
+        if not matches and list_height:
+            stdscr.addnstr(
+                list_top, 0, "  No scripts found.", max(0, width - 1), curses.A_DIM
+            )
+        if height > 1:
+            action_line = "  [A] ACTIONS  [S] SETTINGS  [ESC] CLEAR SEARCH"
+            footer_line = "  [Q] QUIT  |  CLICK ROW TO SELECT  |  ENTER TO RUN"
+            stdscr.addnstr(
+                height - 2,
+                0,
+                action_line,
+                max(0, width - 1),
+                curses.A_DIM,
+            )
+            stdscr.addnstr(
+                height - 1,
+                0,
+                footer_line,
+                max(0, width - 1),
+                curses.A_DIM,
+            )
+            click_regions.extend(
+                [
+                    (row + height - 4, x_start, x_end, kind, payload)
+                    for row, x_start, x_end, kind, payload in _click_regions_for_text(
+                        [action_line, footer_line],
+                        [
+                            (0, "[A] ACTIONS", ord("A")),
+                            (0, "[S] SETTINGS", ord("S")),
+                            (0, "[ESC] CLEAR SEARCH", 27),
+                            (1, "[Q] QUIT", ord("Q")),
+                        ],
+                    )
+                ]
+            )
         stdscr.refresh()
 
         key = stdscr.getch()
@@ -760,39 +933,31 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
             query = query[:-1]
             selected = 0
         elif key == curses.KEY_MOUSE:
-            try:
-                _, _, mouse_y, _, mouse_state = curses.getmouse()
-            except curses.error:
+            click = _handle_mouse_click(click_regions)
+            if click is None:
                 continue
-            if mouse_state & getattr(curses, "BUTTON4_PRESSED", 0):
-                selected = max(0, selected - 3)
+            if click[0] == "select":
+                selected = int(click[1])
                 continue
-            if mouse_state & getattr(curses, "BUTTON5_PRESSED", 0):
-                selected = min(max(0, len(matches) - 1), selected + 3)
-                continue
-            if list_top <= mouse_y < list_top + list_height:
-                clicked = first_visible + mouse_y - list_top
-                if clicked >= len(matches):
-                    continue
-                selected = clicked
-                if mouse_state & (
-                    getattr(curses, "BUTTON3_CLICKED", 0)
-                    | getattr(curses, "BUTTON3_PRESSED", 0)
-                ):
-                    _selected_action(stdscr, matches[selected])
-                    last_clicked = None
-                elif mouse_state & getattr(curses, "BUTTON1_DOUBLE_CLICKED", 0):
-                    _run_selected_script(stdscr, config, matches[selected])
+            if click[0] == "key":
+                clicked_key = int(click[1])
+                if clicked_key == ord("Q"):
                     return
-                elif mouse_state & getattr(curses, "BUTTON1_PRESSED", 0):
-                    now = time.monotonic()
-                    if last_clicked and last_clicked[0] == clicked and now - last_clicked[1] < 0.45:
-                        _run_selected_script(stdscr, config, matches[selected])
-                        return
-                    else:
-                        last_clicked = (clicked, now)
-                elif mouse_state & getattr(curses, "BUTTON1_CLICKED", 0):
-                    last_clicked = None
+                if clicked_key == ord("A"):
+                    if matches:
+                        _selected_action(stdscr, matches[selected])
+                    continue
+                if clicked_key == ord("S"):
+                    _show_settings(stdscr, config)
+                    query = ""
+                    selected = 0
+                    continue
+                if clicked_key == 27:
+                    query = ""
+                    selected = 0
+                    continue
+            else:
+                continue
         elif 32 <= key <= 0x10FFFF:
             query += chr(key)
             selected = 0
@@ -810,6 +975,8 @@ def run_app() -> int:
 
 def _run_curses(stdscr: Any, config: dict[str, Any]) -> None:
     stdscr.keypad(True)
+    if not _wait_for_terminal_size(stdscr):
+        return
     if not config["script_directories"]:
         _setup_wizard(stdscr, config)
     _main_loop(stdscr, config)

@@ -92,7 +92,7 @@ if ! has_terminal; then
 fi
 
 mkdir -p "$INSTALL_DIR" "$BIN_DIR" "$APPLICATIONS_DIR"
-install -m 755 "$SOURCE_DIR/src/run_script_linux.py" "$INSTALL_DIR/run_script_linux.py"
+install -m 755 "$SOURCE_DIR/run_script_linux.py" "$INSTALL_DIR/run_script_linux.py"
 
 cat > "$BIN_DIR/$APP_NAME" <<EOF
 #!/usr/bin/env sh
