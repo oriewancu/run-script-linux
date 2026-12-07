@@ -540,7 +540,6 @@ def _handle_mouse_click(
     click_mask = (
         getattr(curses, "BUTTON1_CLICKED", 0)
         | getattr(curses, "BUTTON1_DOUBLE_CLICKED", 0)
-        | getattr(curses, "BUTTON1_PRESSED", 0)
         | getattr(curses, "BUTTON1_RELEASED", 0)
     )
     if not click_mask or not button_state & click_mask:
@@ -988,14 +987,14 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
         stdscr.addnstr(5, 1, bottom_line, search_width, curses.A_BOLD | accent)
         stdscr.addnstr(6, 0, horizontal, width - 1, accent)
         action_line = (
-            "[↑/↓] Navigate   [Enter] Run   [F2] Action   [F3] Setup   [F10] Quit"
+            "[↑/↓] Navigate   [Enter] Run   [F2] Action   [F3] Settings   [F10] Quit"
         )
         footer_lines = (
             [action_line]
             if len(action_line) <= width - 4
             else [
                 "[↑/↓] Navigate   [Enter] Run",
-                "[F2] Action   [F3] Setup   [F10] Quit",
+                "[F2] Action   [F3] Settings   [F10] Quit",
             ]
         )
         list_top = 8 if len(footer_lines) == 1 else 7
@@ -1048,7 +1047,7 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
                         footer_lines,
                         [
                             (0, "[F2] Action", ord("A")),
-                            (len(footer_lines) - 1, "[F3] Setup", ord("S")),
+                            (len(footer_lines) - 1, "[F3] Settings", ord("S")),
                             (
                                 len(footer_lines) - 1,
                                 "[F10] Quit",
