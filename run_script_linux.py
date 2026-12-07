@@ -411,15 +411,17 @@ def _draw(
     if height < 1 or width < 3:
         return
 
-    horizontal = "+" + "-" * max(0, width - 3) + "+"
-    stdscr.addnstr(0, 0, horizontal, width - 1, curses.A_DIM)
+    horizontal = "├" + "─" * max(0, width - 3) + "┤"
+    top_border = "╭" + "─" * max(0, width - 3) + "╮"
+    bottom_border = "╰" + "─" * max(0, width - 3) + "╯"
+    stdscr.addnstr(0, 0, top_border, width - 1, curses.A_DIM)
     if height > 1:
-        heading = f"| {title} "
-        heading += "-" * max(0, width - len(heading) - 2) + "|"
+        heading = f"│ {title} "
+        heading += "─" * max(0, width - len(heading) - 2) + "│"
         stdscr.addnstr(1, 0, heading, width - 1, curses.A_BOLD)
     for row in range(2, height):
-        stdscr.addch(row, 0, "|")
-        stdscr.addch(row, width - 2, "|")
+        stdscr.addch(row, 0, "│")
+        stdscr.addch(row, width - 2, "│")
 
     content_height = max(0, height - (5 if footer else 3))
     for index, line in enumerate(lines[:content_height], start=2):
@@ -432,7 +434,7 @@ def _draw(
         if footer:
             stdscr.addnstr(height - 3, 0, horizontal, width - 1, curses.A_DIM)
             stdscr.addnstr(height - 2, 2, footer, max(0, width - 4), curses.A_DIM)
-        stdscr.addnstr(height - 1, 0, horizontal, width - 1, curses.A_DIM)
+        stdscr.addnstr(height - 1, 0, bottom_border, width - 1, curses.A_DIM)
     stdscr.refresh()
 
 
@@ -839,13 +841,15 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
         height, width = stdscr.getmaxyx()
         stdscr.erase()
         accent = curses.color_pair(1) if color_enabled else curses.A_DIM
-        horizontal = "+" + "-" * max(0, width - 3) + "+"
+        horizontal = "├" + "─" * max(0, width - 3) + "┤"
+        top_border = "╭" + "─" * max(0, width - 3) + "╮"
+        bottom_border = "╰" + "─" * max(0, width - 3) + "╯"
         for row in range(2, height - 1):
-            stdscr.addch(row, 0, "|", accent)
-            stdscr.addch(row, width - 2, "|", accent)
-        stdscr.addnstr(0, 0, horizontal, width - 1, accent)
-        stdscr.addnstr(1, 0, "| RUN SCRIPT LINUX", width - 2, curses.A_BOLD | accent)
-        stdscr.addch(1, width - 2, "|", curses.A_BOLD | accent)
+            stdscr.addch(row, 0, "│", accent)
+            stdscr.addch(row, width - 2, "│", accent)
+        stdscr.addnstr(0, 0, top_border, width - 1, accent)
+        stdscr.addnstr(1, 0, "│ RUN SCRIPT LINUX", width - 2, curses.A_BOLD | accent)
+        stdscr.addch(1, width - 2, "│", curses.A_BOLD | accent)
         stdscr.addnstr(
             2,
             2,
@@ -915,7 +919,7 @@ def _main_loop(stdscr: Any, config: dict[str, Any]) -> None:
             stdscr.addnstr(
                 height - 2, 2, action_line, max(0, width - 4), curses.A_DIM
             )
-            stdscr.addnstr(height - 1, 0, horizontal, width - 1, accent)
+            stdscr.addnstr(height - 1, 0, bottom_border, width - 1, accent)
             click_regions.extend(
                 [
                     (row + height - 4, x_start, x_end, kind, payload)
