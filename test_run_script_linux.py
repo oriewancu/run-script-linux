@@ -1,6 +1,6 @@
 import curses
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 import run_script_linux
 
@@ -33,6 +33,17 @@ class HandleMouseClickTests(unittest.TestCase):
 
 
 class RegressionTests(unittest.TestCase):
+    def test_run_curses_uses_short_escape_delay(self) -> None:
+        stdscr = Mock()
+        with (
+            patch.object(run_script_linux.curses, "set_escdelay") as set_escdelay,
+            patch.object(run_script_linux, "_wait_for_terminal_size", return_value=False),
+        ):
+            run_script_linux._run_curses(stdscr, {})
+
+        set_escdelay.assert_called_once_with(50)
+        stdscr.keypad.assert_called_once_with(True)
+
     def test_recognizes_f4_exit_keys(self) -> None:
         f4_key = getattr(curses, "KEY_F4", curses.KEY_F0 + 4)
         self.assertTrue(run_script_linux._is_exit_key(f4_key))

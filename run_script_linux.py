@@ -1171,6 +1171,7 @@ def run_app() -> int:
 
 def _run_curses(stdscr: Any, config: dict[str, Any]) -> None:
     stdscr.keypad(True)
+    curses.set_escdelay(50)
     if not _wait_for_terminal_size(stdscr):
         return
     if not config["script_directories"]:
