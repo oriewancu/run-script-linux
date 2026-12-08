@@ -4,6 +4,7 @@ set -euo pipefail
 APP_NAME="run-script-linux"
 SOURCE_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 INSTALL_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/$APP_NAME"
+CONFIG_DIR="${XDG_CONFIG_HOME:-$HOME/.config}/$APP_NAME"
 BIN_DIR="${HOME}/.local/bin"
 APPLICATIONS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 
@@ -92,8 +93,63 @@ if ! has_terminal; then
     exit 1
 fi
 
-mkdir -p "$INSTALL_DIR" "$BIN_DIR" "$APPLICATIONS_DIR"
+mkdir -p \
+    "$INSTALL_DIR" \
+    "$INSTALL_DIR/scripts" \
+    "$CONFIG_DIR" \
+    "$BIN_DIR" \
+    "$APPLICATIONS_DIR"
 install -m 755 "$SOURCE_DIR/run_script_linux.py" "$INSTALL_DIR/run_script_linux.py"
+
+if [[ -d "$SOURCE_DIR/scripts" ]]; then
+    cp -a -n "$SOURCE_DIR/scripts/." "$INSTALL_DIR/scripts/"
+fi
+
+python3 - "$CONFIG_DIR/config.json" "$INSTALL_DIR/scripts" <<'PY'
+import json
+import os
+from pathlib import Path
+import sys
+import tempfile
+
+config_path = Path(sys.argv[1])
+scripts_directory = str(Path(sys.argv[2]).resolve())
+
+try:
+    config = json.loads(config_path.read_text(encoding="utf-8")) if config_path.exists() else {}
+except (OSError, UnicodeError, json.JSONDecodeError) as error:
+    raise SystemExit(f"Could not read {config_path}: {error}")
+
+if not isinstance(config, dict):
+    raise SystemExit(f"Invalid configuration format in {config_path}")
+
+directories = config.setdefault("script_directories", [])
+if not isinstance(directories, list):
+    raise SystemExit(f"Invalid script_directories in {config_path}")
+
+configured_directories = {
+    str(Path(directory).expanduser().resolve())
+    for directory in directories
+    if isinstance(directory, str)
+}
+if scripts_directory not in configured_directories:
+    directories.append(scripts_directory)
+
+temporary_path = None
+try:
+    with tempfile.NamedTemporaryFile(
+        "w", encoding="utf-8", dir=config_path.parent, delete=False
+    ) as config_file:
+        json.dump(config, config_file, indent=2)
+        config_file.write("\n")
+        temporary_path = Path(config_file.name)
+    os.replace(temporary_path, config_path)
+except OSError as error:
+    raise SystemExit(f"Could not save {config_path}: {error}")
+finally:
+    if temporary_path is not None and temporary_path.exists():
+        temporary_path.unlink()
+PY
 
 cat > "$BIN_DIR/$APP_NAME" <<EOF
 #!/usr/bin/env sh

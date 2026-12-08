@@ -27,8 +27,8 @@ execution history are stored in `~/.config/run-script-linux/config.json`.
 
 - Type to search filenames; valid regular expressions are supported.
 - The list shows each script's filename and type. Use Up/Down or click a row
-  to select it; press Enter to run the selected script and close the TUI when
-  it finishes.
+  to select it; press Enter to run the selected script. When it finishes,
+  press Enter to close the terminal.
 - Press `A` or `F2`, or click `[A] ACTIONS`, to open the selected script's
   actions. Click an action in its menu to choose it. The
   Information action shows its location and opens its folder in the default

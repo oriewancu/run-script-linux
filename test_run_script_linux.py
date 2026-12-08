@@ -33,6 +33,22 @@ class HandleMouseClickTests(unittest.TestCase):
 
 
 class RegressionTests(unittest.TestCase):
+    def test_running_selected_script_waits_before_closing(self) -> None:
+        with (
+            patch.object(run_script_linux.curses, "def_prog_mode"),
+            patch.object(run_script_linux.curses, "endwin"),
+            patch.object(run_script_linux.curses, "reset_prog_mode"),
+            patch.object(run_script_linux.curses, "curs_set"),
+            patch.object(run_script_linux, "execute_script", return_value=0),
+            patch.object(run_script_linux, "_record_execution"),
+            patch("builtins.input") as input_prompt,
+        ):
+            run_script_linux._run_selected_script(
+                Mock(), {}, run_script_linux.Path("/tmp/example.sh")
+            )
+
+        input_prompt.assert_called_once_with("Press Enter to close this window...")
+
     def test_run_curses_uses_short_escape_delay(self) -> None:
         stdscr = Mock()
         with (

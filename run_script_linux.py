@@ -941,8 +941,13 @@ def _run_selected_script(stdscr: Any, config: dict[str, Any], path: Path) -> Non
     curses.def_prog_mode()
     curses.endwin()
     try:
-        execute_script(path)
+        exit_code = execute_script(path)
         _record_execution(config, path)
+        print(f"\nScript exited with status {exit_code}.")
+        try:
+            input("Press Enter to close this window...")
+        except EOFError:
+            pass
     finally:
         curses.reset_prog_mode()
         curses.curs_set(0)
